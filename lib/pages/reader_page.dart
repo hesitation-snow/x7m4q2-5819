@@ -357,6 +357,7 @@ class _ReaderPageState extends State<ReaderPage>
   final Object _ttsMediaOwnerKey = Object();
   final Object _speechSessionOwnerKey = Object();
   ReaderSpeechSession? _speechSession;
+  bool _speechHandedToBackground = false;
   CustomSsmlTts? _activeSpeechClient;
   SpeechSynthesisConfig? _activeSpeechConfig;
   String _speechAccountId = '';
@@ -1459,6 +1460,8 @@ class _ReaderPageState extends State<ReaderPage>
         } else {
           _completePositionTransition(transitionId, effectiveAnchor);
         }
+      } else if (mounted && transitionId != null) {
+        _positionController.cancelTransition(transitionId);
       }
     }
   }
@@ -1508,10 +1511,11 @@ class _ReaderPageState extends State<ReaderPage>
     final keepSpeaking = _speechSession != null && !_speechSession!.isStopped;
     if (keepSpeaking) {
       _handSpeechToBackground();
-    } else {
+    } else if (!_speechHandedToBackground) {
       unawaited(_disposeSpeechSession());
       unawaited(_ttsPlatform.dispose());
     }
+    activeReaderAudioHandler?.disposeTtsOwner(_ttsMediaOwnerKey);
     for (final (stream, listener) in _imageAspectListeners) {
       stream.removeListener(listener);
     }
@@ -2722,9 +2726,10 @@ class _ReaderPageState extends State<ReaderPage>
     String title, {
     int? volumeId,
     bool autoTts = false,
-    String ttsSource = 'system',
+    String? ttsSource,
   }) async {
     if (_chapterSwitching) return;
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
     _chapterSwitching = true;
     _resetExitConfirmation();
     _ttsContentRevision++;
@@ -2755,7 +2760,7 @@ class _ReaderPageState extends State<ReaderPage>
                   chapterTitle: title,
                   volumeId: volumeId ?? _effectiveVolumeId,
                   autoStartTts: autoTts,
-                  initialTtsSource: ttsSource,
+                  initialTtsSource: ttsSource ?? _ttsSourceMode,
                 )),
       );
     } catch (_) {
@@ -2928,7 +2933,9 @@ class _ReaderPageState extends State<ReaderPage>
   List<TtsSegment> _currentTtsSegments() {
     final rawAnchor = _paged
         ? (_logicalAnchor ?? _anchorForPage(_pageIndex))
-        : (_captureScrollAnchor() ?? _logicalAnchor);
+        : (_restoringScrollAnchor
+            ? (_logicalAnchor ?? _captureScrollAnchor())
+            : (_captureScrollAnchor() ?? _logicalAnchor));
     return _speechSegmentsFromAnchor(_allTtsSegments(), rawAnchor);
   }
 
@@ -3553,6 +3560,7 @@ class _ReaderPageState extends State<ReaderPage>
     );
     if (transfer == null) return;
 
+    _speechHandedToBackground = false;
     final session = transfer.session;
     final config = transfer.config;
     _speechSession = session;
@@ -3633,6 +3641,7 @@ class _ReaderPageState extends State<ReaderPage>
   void _handSpeechToBackground() {
     final session = _speechSession;
     if (session == null) return;
+    _speechHandedToBackground = true;
     session.removeListener(_onSpeechSessionChanged);
     session.canAutoAdvanceChapter = null;
     session.onChapterCompleted = null;
@@ -3723,7 +3732,7 @@ class _ReaderPageState extends State<ReaderPage>
     session?.canAutoAdvanceChapter = null;
     session?.onChapterCompleted = null;
     final handler = activeReaderAudioHandler;
-    final ownsHandler =
+    final ownsHandler = !_speechHandedToBackground &&
         handler?.speechSessionOwnerKey == _speechSessionOwnerKey;
     if (ownsHandler) {
       handler?.unbindSpeechSessionControls(_speechSessionOwnerKey);
@@ -3848,6 +3857,10 @@ class _ReaderPageState extends State<ReaderPage>
         accountRevision == LKClient.sessionRev.value &&
         contentRevision == _ttsContentRevision;
     final allSegments = _allTtsSegments();
+    if (allSegments.isEmpty) {
+      if (mounted) showFloatingPrompt(context, '本章没有可朗读内容');
+      return;
+    }
     final savedResume = startBlock == null && preferSavedResume
         ? await ReaderTtsResumeStore.read(
             accountId: accountKey,
@@ -3859,15 +3872,44 @@ class _ReaderPageState extends State<ReaderPage>
     final resumedSegments = savedResume == null
         ? const <TtsSegment>[]
         : _speechSegmentsFromAnchor(allSegments, savedResume);
-    final segments = startBlock != null
-        ? allSegments
+    var segments = () {
+      if (startBlock != null) {
+        final fromBlock = allSegments
             .where((segment) => segment.blockIndex >= startBlock)
-            .toList(growable: false)
-        : resumedSegments.isNotEmpty
-            ? resumedSegments
-            : _currentTtsSegments();
-    if (segments.isEmpty) {
-      if (mounted) showFloatingPrompt(context, '本章没有可朗读内容');
+            .toList(growable: false);
+        return fromBlock.isNotEmpty ? fromBlock : allSegments;
+      }
+      if (resumedSegments.isNotEmpty) {
+        return resumedSegments;
+      }
+      final currentSegments = _currentTtsSegments();
+      final completedLast = _speechSession?.isCompleted == true
+          ? _speechSession!.currentSegment
+          : (_speechSession == null &&
+                  _ttsController.status == TtsPlaybackStatus.completed)
+              ? _ttsController.currentSegment
+              : null;
+      final isAtCompletedTail = currentSegments.isEmpty ||
+          (completedLast != null &&
+              currentSegments.length == 1 &&
+              currentSegments.first.blockIndex == completedLast.blockIndex &&
+              currentSegments.first.startOffset == completedLast.startOffset);
+      return isAtCompletedTail ? allSegments : currentSegments;
+    }();
+    var filteredSegments = const ReaderLanguageSegments()
+        .filter(segments, filter: _ttsLanguageFilter);
+    if (filteredSegments.isEmpty &&
+        startBlock == null &&
+        segments.length < allSegments.length) {
+      final allFiltered = const ReaderLanguageSegments()
+          .filter(allSegments, filter: _ttsLanguageFilter);
+      if (allFiltered.isNotEmpty) {
+        segments = allSegments;
+        filteredSegments = allFiltered;
+      }
+    }
+    if (filteredSegments.isEmpty) {
+      if (mounted) showFloatingPrompt(context, '当前语言筛选下没有可朗读内容');
       return;
     }
     if (ListeningNow.instance.active) {
@@ -3875,16 +3917,10 @@ class _ReaderPageState extends State<ReaderPage>
     }
     if (handler == null) {
       if (_ttsSourceMode == 'system') {
-        final filtered = const ReaderLanguageSegments()
-            .filter(segments, filter: _ttsLanguageFilter);
-        if (filtered.isEmpty) {
-          if (mounted) showFloatingPrompt(context, '当前语言筛选下没有可朗读内容');
-          return;
-        }
         await _ttsController.setRate(_ttsDraftRate);
         if (!current()) return;
         _lastSpeechScrollKey = null;
-        await _ttsController.play(filtered);
+        await _ttsController.play(filteredSegments);
       } else if (mounted) {
         showFloatingPrompt(context, '音频服务尚未初始化');
       }
@@ -3978,6 +4014,7 @@ class _ReaderPageState extends State<ReaderPage>
     )
       ..setSegmentInterval(_ttsSegmentInterval)
       ..setSleepTimer(_ttsSleepTimer);
+    _speechHandedToBackground = false;
     _speechAccountId = accountKey;
     _speechSession = speech;
     _activeSpeechConfig = config;
@@ -5026,6 +5063,8 @@ class _ReaderPageState extends State<ReaderPage>
     }
     final anchor = _snapAnchorToScrollLine(requestedAnchor);
     final transitionId = _positionController.beginTransition();
+    _publishPosition(anchor,
+        transitionId: transitionId, persist: false, syncUi: false);
     await _restoreScrollAnchor(
       anchor,
       animate: true,

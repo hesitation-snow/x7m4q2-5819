@@ -86,8 +86,11 @@ void main() {
       expect(find.text('账户已切换'), findsOneWidget);
       LKClient.shared.session.clear();
       LKClient.sessionRev.value++;
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 300)));
+      for (var i = 0; i < 3; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)));
+        await tester.pump();
+      }
     });
   });
   testWidgets('logged-in session without uid cannot use anonymous bookmarks',
@@ -107,8 +110,11 @@ void main() {
           isEmpty);
       LKClient.shared.session.clear();
       LKClient.sessionRev.value++;
-      await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 300)));
+      for (var i = 0; i < 3; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 100)));
+        await tester.pump();
+      }
     });
   });
 }

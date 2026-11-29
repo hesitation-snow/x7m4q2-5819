@@ -76,6 +76,8 @@ abstract interface class SeamlessSpeechFilesHandler
 }
 
 class SpeechAudioCache {
+  static const String cacheDirectoryName = 'reader_speech_cache_v2';
+
   SpeechAudioCache(
       {Future<Directory> Function()? temporaryDirectory,
       this.budgetBytes = 128 * 1024 * 1024})
@@ -87,10 +89,65 @@ class SpeechAudioCache {
   Future<void>? _evictInFlight;
   Future<Directory> _root() =>
       _rootFuture ??= _temporaryDirectory().then((d) async {
-        final dir = Directory('${d.path}/reader_speech_cache_v2');
+        final dir = Directory('${d.path}/$cacheDirectoryName');
         await dir.create(recursive: true);
         return dir;
       });
+
+  static Future<Directory> _cacheDirectory(
+      {Future<Directory> Function()? temporaryDirectory}) async {
+    final temp = await (temporaryDirectory ?? getTemporaryDirectory)();
+    return Directory('${temp.path}/$cacheDirectoryName');
+  }
+
+  static Future<int> sizeBytes(
+      {Future<Directory> Function()? temporaryDirectory}) async {
+    try {
+      final dir = await _cacheDirectory(temporaryDirectory: temporaryDirectory);
+      if (!await dir.exists()) return 0;
+      var total = 0;
+      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+        if (entity is File) {
+          total += await entity.length();
+        }
+      }
+      return total;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  static Future<void> clearAll({
+    Future<Directory> Function()? temporaryDirectory,
+    bool throwOnError = false,
+  }) async {
+    try {
+      final dir = await _cacheDirectory(temporaryDirectory: temporaryDirectory);
+      if (await dir.exists()) {
+        await dir.delete(recursive: true);
+      }
+    } catch (_) {
+      if (throwOnError) rethrow;
+    }
+  }
+
+  static Future<void> clearAccountDir(
+    String account, {
+    Future<Directory> Function()? temporaryDirectory,
+    bool throwOnError = false,
+  }) async {
+    if (account.isEmpty) return;
+    try {
+      final root =
+          await _cacheDirectory(temporaryDirectory: temporaryDirectory);
+      final dir = Directory('${root.path}/${_hash(account)}');
+      if (await dir.exists()) {
+        await dir.delete(recursive: true);
+      }
+    } catch (_) {
+      if (throwOnError) rethrow;
+    }
+  }
 
   String cachePath(String account, String text, SpeechSynthesisConfig config) {
     final accountKey = _hash(account);

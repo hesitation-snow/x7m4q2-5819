@@ -239,6 +239,7 @@ void main() {
               dynamicId: type == 'dynamic' ? 3 : 0)));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'local mock only');
+      await tester.pump();
       await tester.tap(find.text('发布'));
       await tester.tap(find.text('发布'));
       await tester.pump();

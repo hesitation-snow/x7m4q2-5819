@@ -180,6 +180,7 @@ class _UserProfilePageState extends State<UserProfilePage>
       setState(() {
         _error = null;
         _publicationError = null;
+        _publicationLoading = false;
         if (hasHome) _refreshing = true;
       });
     }

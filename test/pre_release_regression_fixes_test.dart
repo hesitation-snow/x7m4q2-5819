@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,28 +13,41 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yomiru/api/lk_api.dart';
 import 'package:yomiru/api/lk_client.dart';
 import 'package:yomiru/api/models.dart';
+import 'package:yomiru/api/reader_cache.dart';
 import 'package:yomiru/api/store.dart';
 import 'package:yomiru/pages/brave_quiz_page.dart';
+import 'package:yomiru/pages/comments_page.dart';
 import 'package:yomiru/pages/epub_maker_page.dart';
 import 'package:yomiru/pages/follow_list_page.dart';
 import 'package:yomiru/pages/login_page.dart';
 import 'package:yomiru/pages/medal_center_page.dart';
+import 'package:yomiru/pages/reader_page.dart';
+import 'package:yomiru/pages/user_profile_page.dart';
+import 'package:yomiru/reader/reader_speech_session.dart';
+import 'package:yomiru/services/reader_volume_keys.dart';
 import 'package:yomiru/services/app_motion.dart';
 import 'package:yomiru/services/epub/epub_download_service.dart';
 import 'package:yomiru/services/epub/epub_models.dart';
+import 'package:yomiru/services/reader_audio_handler.dart';
+import 'package:yomiru/services/reader_tts_preferences.dart';
+
+import 'reader_audio_handler_test.dart' show FakeReaderAudioPlayer;
 
 class _FakePathProvider extends PathProviderPlatform {
   _FakePathProvider(this.rootPath);
   final String rootPath;
 
   @override
-  Future<String?> getTemporaryPath() async => '$rootPath/tmp';
+  Future<String?> getTemporaryPath() async =>
+      '$rootPath${Platform.pathSeparator}tmp';
 
   @override
-  Future<String?> getApplicationSupportPath() async => '$rootPath/support';
+  Future<String?> getApplicationSupportPath() async =>
+      '$rootPath${Platform.pathSeparator}support';
 
   @override
-  Future<String?> getApplicationDocumentsPath() async => '$rootPath/docs';
+  Future<String?> getApplicationDocumentsPath() async =>
+      '$rootPath${Platform.pathSeparator}docs';
 }
 
 http.Response _okJson(Map<String, dynamic> data) => http.Response(
@@ -323,6 +337,7 @@ void main() {
     expect(LKApi.client.session.nickname, 'OldUser');
     expect(LKClient.sessionRev.value, revBeforeFail);
     expect(find.text('登录成功但本地保存失败，请检查设备存储后重试'), findsOneWidget);
+    await tester.runAsync(ReaderContentCache.clear);
   });
 
   testWidgets(
@@ -477,9 +492,440 @@ void main() {
     final podfile = File('ios/Podfile').readAsStringSync();
     expect(podfile, contains("platform :ios, '15.0'"));
     expect(podfile, contains("IPHONEOS_DEPLOYMENT_TARGET"));
+    expect(podfile, contains("ENABLE_BITCODE"));
+    expect(podfile, contains("-fembed-bitcode"));
+    expect(podfile, contains("aggregate_targets"));
+
+    expect(appDelegate, contains('copyPCMBuffer'));
+    expect(appDelegate, contains('frameLength <= 1'));
+    expect(appDelegate, contains('fileSynthesisQueue'));
+    expect(appDelegate, contains('copyMemory(from:'));
+
+    final infoPlist = File('ios/Runner/Info.plist').readAsStringSync();
+    final ipadOrientationsStart =
+        infoPlist.indexOf('UISupportedInterfaceOrientations~ipad');
+    expect(ipadOrientationsStart, greaterThan(0));
+    final ipadOrientationsSnippet = infoPlist.substring(ipadOrientationsStart);
+    expect(ipadOrientationsSnippet,
+        contains('UIInterfaceOrientationPortraitUpsideDown'));
+
+    final dataRules =
+        File('android/app/src/main/res/xml/data_extraction_rules.xml')
+            .readAsStringSync();
+    expect(dataRules, contains('FlutterSecureStorage.xml'));
+    expect(dataRules, contains('FlutterSecureKeyStorage.xml'));
+
+    final lkApiSource = File('lib/api/lk_api.dart').readAsStringSync();
+    final bookCommentStart = lkApiSource.indexOf('static Future<LKCommentPage> bookCommentPage');
+    final volumeCommentEnd = lkApiSource.indexOf('static Future<List<LKComment>> volumeComments');
+    expect(bookCommentStart, greaterThan(0));
+    expect(volumeCommentEnd, greaterThan(bookCommentStart));
+    final commentPageSection =
+        lkApiSource.substring(bookCommentStart, volumeCommentEnd);
+    expect('client.authed('.allMatches(commentPageSection).length, 2);
 
     final gradle = File('android/gradle.properties').readAsStringSync();
     expect(gradle, isNot(contains('kotlin.incremental=false')));
     expect(gradle, isNot(contains('org.gradle.workers.max=2')));
+  });
+
+  test('EpubDownloadService.sanitizeExportFileName enforces UTF-8 byte cap and strips control chars', () {
+    final longTitle = '${'轻小说测试标题' * 18}\x00\x1f:/\\*?"<>|';
+    final fileName = EpubDownloadService.sanitizeExportFileName(
+      title: longTitle,
+      exportIncomplete: true,
+      exportAsTxt: false,
+    );
+    expect(utf8.encode(fileName).length, lessThanOrEqualTo(240));
+    expect(fileName, endsWith('_不完整版.epub'));
+    expect(fileName.contains(RegExp(r'[\x00-\x1f\\/:*?"<>|]')), isFalse);
+  });
+
+  test('SpeechAudioCache sizeBytes, clearAccountDir, and clearAll manage temp files cleanly', () async {
+    const config = SpeechSynthesisConfig(
+      source: 'system',
+      voice: 'default',
+      language: 'zh-CN',
+      rate: 1.0,
+    );
+    final cache = SpeechAudioCache();
+    await cache.put('uid:101', '第一句', config, (path) async {
+      final f = File(path);
+      await f.writeAsBytes(List<int>.filled(512, 7));
+      return f;
+    });
+    await cache.put('uid:202', '第二句', config, (path) async {
+      final f = File(path);
+      await f.writeAsBytes(List<int>.filled(256, 9));
+      return f;
+    });
+
+    final totalBefore = await SpeechAudioCache.sizeBytes();
+    expect(totalBefore, 768);
+
+    await SpeechAudioCache.clearAccountDir('uid:101');
+    expect(await SpeechAudioCache.sizeBytes(), 256);
+
+    await SpeechAudioCache.clearAll();
+    expect(await SpeechAudioCache.sizeBytes(), 0);
+  });
+
+  testWidgets(
+      'UserProfilePage pull-to-refresh resets stuck publication loading state',
+      (tester) async {
+    final loadMoreHold = Completer<http.Response>();
+    var refreshCount = 0;
+    var page1Calls = 0;
+
+    LKApi.client = LKClient.forTesting(
+      httpClient: MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/api/bff/public-user-home-v1')) {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final page = (body['page'] as num?)?.toInt() ?? 1;
+          if (page == 2) {
+            return loadMoreHold.future;
+          }
+          page1Calls++;
+          return _okJson({
+            'profile': {
+              'uid': 55,
+              'nickname': 'ProfileTester',
+              'public_bookshelf': false,
+              'followed': false,
+              'followers_count': 1,
+            },
+            'articles': [
+              {'book_id': 1, 'title': '作品一', 'author_name': '作者'}
+            ],
+            'article_page': {
+              'page': 1,
+              'page_size': 20,
+              'total': 30,
+              'has_more': true,
+            },
+          });
+        }
+        if (path.endsWith('/api/bff/public-user-dynamic-v1')) {
+          return _okJson({'list': [], 'cursor': '', 'has_more': false});
+        }
+        return _okJson({});
+      }),
+    );
+
+    await tester.pumpWidget(const MaterialApp(home: UserProfilePage(uid: 55)));
+    await tester.pumpAndSettle();
+
+    // Switch to '公开发布' tab; ListContinuation auto-triggers page 2 and shows '正在加载…'.
+    await tester.tap(find.text('公开发布'));
+    await tester.pumpAndSettle();
+    expect(find.text('作品一'), findsOneWidget);
+    expect(find.text('正在加载…'), findsOneWidget);
+
+    // Trigger pull-to-refresh while page 2 is still pending.
+    refreshCount = page1Calls;
+    await tester.fling(find.byType(ListView), const Offset(0, 400), 1000);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+
+    expect(page1Calls, greaterThan(refreshCount));
+    // Publication loading flag must have been reset by pull-to-refresh (not stuck).
+    expect(find.text('作品一'), findsOneWidget);
+
+    loadMoreHold.complete(_okJson({
+      'profile': {'uid': 55, 'nickname': 'ProfileTester'},
+      'publications': [],
+      'page': 2,
+      'page_size': 20,
+      'total': 30,
+      'has_more': false,
+    }));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'CommentsPage does not fire concurrent load-more while pull-to-refresh is active',
+      (tester) async {
+    final refreshHold = Completer<http.Response>();
+    var page1Calls = 0;
+    var page2Calls = 0;
+
+    LKApi.client = LKClient.forTesting(
+      httpClient: MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/api/new-content-read/get-book-comments')) {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final page = (body['page'] as num?)?.toInt() ?? 1;
+          if (page == 1) {
+            page1Calls++;
+            if (page1Calls == 1) {
+              return _okJson({
+                'list': List.generate(
+                  15,
+                  (i) => {
+                    'comment_id': i + 1,
+                    'content': '第${i + 1}条测试评论内容用于测试分页状态',
+                    'user_info': {'uid': 10 + i, 'nickname': 'User$i'},
+                    'created_at': '2026-01-01 00:00:00',
+                    'replies': [],
+                  },
+                ),
+                'page': 1,
+                'pageSize': 20,
+                'total': 40,
+                'has_more': true,
+              });
+            }
+            return refreshHold.future;
+          }
+          page2Calls++;
+          return _okJson({
+            'list': [],
+            'page': 2,
+            'pageSize': 20,
+            'total': 40,
+            'has_more': false,
+          });
+        }
+        return _okJson({});
+      }),
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(home: CommentsPage(bookId: 99, bookTitle: '评论测试书')),
+    );
+    await tester.pumpAndSettle();
+
+    // Start pull-to-refresh (page 1 #2 held pending).
+    await tester.drag(find.byType(ListView), const Offset(0, 320));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(page1Calls, 2);
+
+    // Scroll toward bottom while refreshing is still active: page 2 must NOT fire.
+    await tester.drag(find.byType(ListView), const Offset(0, -1500));
+    await tester.pump();
+    expect(page2Calls, 0);
+
+    refreshHold.complete(_okJson({
+      'list': [
+        {
+          'comment_id': 999,
+          'content': '刷新后第一条',
+          'user_info': {'uid': 99, 'nickname': 'FreshUser'},
+          'created_at': '2026-01-02 00:00:00',
+          'replies': [],
+        }
+      ],
+      'page': 1,
+      'pageSize': 20,
+      'total': 1,
+      'has_more': false,
+    }));
+    await tester.pumpAndSettle();
+    expect(find.text('刷新后第一条'), findsOneWidget);
+  });
+
+  testWidgets(
+      'ReaderPage replays from start at end-of-chapter, keeps online TTS source across chapters, and prompts on empty language filter',
+      (tester) async {
+    const ttsChannel = MethodChannel('moe.yutro.yomiru/tts');
+    const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+    const wakeChannel =
+        'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle';
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final synthTexts = <String>[];
+
+    messenger.setMockMethodCallHandler(
+        pathChannel, (_) async => '${testSandboxDir.path}${Platform.pathSeparator}tmp');
+    messenger.setMockMethodCallHandler(ttsChannel, (call) async {
+      switch (call.method) {
+        case 'requestNotificationPermission':
+          return true;
+        case 'getEngines':
+          return [
+            {'name': 'default', 'label': '默认引擎', 'isSystem': true}
+          ];
+        case 'getVoices':
+          return [
+            {
+              'id': 'zh-CN-voice',
+              'voiceId': 'zh-CN-voice',
+              'name': 'Chinese Voice',
+              'locale': 'zh-CN',
+              'engine': 'default',
+              'networkRequired': false,
+            }
+          ];
+        case 'synthesizeToFile':
+          final args = Map<String, dynamic>.from(call.arguments as Map);
+          final filePath = args['filePath'] as String;
+          synthTexts.add(args['text'] as String);
+          final f = File(filePath);
+          await f.parent.create(recursive: true);
+          await f.writeAsBytes(List<int>.filled(64, 1));
+          return {'completed': true, 'path': filePath};
+      }
+      return null;
+    });
+    messenger.setMockMethodCallHandler(
+        ReaderVolumeKeys.channel, (_) async => null);
+    messenger.setMockMessageHandler(wakeChannel,
+        (_) async => const StandardMessageCodec().encodeMessage([null]));
+
+    final player = FakeReaderAudioPlayer();
+    final handler = ReaderAudioHandler(
+      player: player,
+      configureAudioSession: false,
+      temporaryDirectory: () async =>
+          Directory('${testSandboxDir.path}${Platform.pathSeparator}tmp'),
+    );
+    activeReaderAudioHandler = handler;
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    LKStore.animationsEnabled.value = false;
+    LKApi.client = LKClient.forTesting(
+      httpClient: MockClient((request) async {
+        if (request.url.path.endsWith('/get-chapter-detail')) {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final cid = (body['chapter_id'] as num?)?.toInt() ?? 101;
+          final bodyHtml = List.generate(
+            40,
+            (i) => '<p>第${i + 1}段：轻小说正文朗读测试内容，章节编号$cid。</p>',
+          ).join();
+          return _okJson({
+            'chapter_id': cid,
+            'volume_id': 1,
+            'chapter_no': cid == 101 ? 1 : 2,
+            'title': cid == 101 ? '第一章' : '第二章',
+            'navigation': {
+              if (cid == 101)
+                'next_chapter': {
+                  'chapter_id': 102,
+                  'title': '第二章',
+                  'volume_id': 1,
+                },
+            },
+            'body_snapshot': {'body_html': bodyHtml},
+          });
+        }
+        return _okJson({});
+      }),
+    );
+
+    try {
+      await ReaderTtsPreferences.save(
+        const ReaderTtsPreferences(sourceMode: 'system'),
+        accountKey: 'guest',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(pageTransitionsTheme: AppMotion.noPageTransitions),
+          home: const ReaderPage(
+            bookId: 777,
+            bookTitle: '朗读测试书籍',
+            chapterId: 101,
+            chapterTitle: '第一章',
+            volumeId: 1,
+            initialTtsSource: 'system',
+          ),
+        ),
+      );
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)));
+      }
+
+      // Scroll all the way to the bottom of the chapter.
+      final scrollable =
+          tester.widget<CustomScrollView>(find.byType(CustomScrollView).first);
+      final sc = scrollable.controller!;
+      sc.jumpTo(sc.position.maxScrollExtent);
+      await tester.pump();
+
+      // Open toolbar then open TTS sheet and tap play.
+      await tester.tapAt(const Offset(200, 350));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byTooltip('系统朗读'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)));
+      }
+      final playFinder = find.byTooltip('从当前位置朗读');
+      expect(playFinder, findsOneWidget);
+      await tester.tap(playFinder);
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)));
+      }
+
+      // Must NOT report '本章没有可朗读内容' and must start synthesizing segment 1!
+      expect(find.text('本章没有可朗读内容'), findsNothing);
+      expect(synthTexts, isNotEmpty);
+      expect(synthTexts.first, contains('第1段'));
+
+      // Switch to language filter japaneseOnly on Chinese chapter -> shows prompt even with activeReaderAudioHandler!
+      await tester.tap(find.byTooltip('停止朗读'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.ensureVisible(find.text('朗读语言'));
+      await tester.pump();
+      await tester.tap(find.text('朗读语言'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('仅日文'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byTooltip('从当前位置朗读'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('当前语言筛选下没有可朗读内容'), findsOneWidget);
+
+      // Switch TTS source to 'online', close sheet, and navigate to next chapter via toolbar.
+      await tester.ensureVisible(find.byKey(const ValueKey('listening-source-online')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('listening-source-online')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.byTooltip('收起面板'));
+      await tester.pumpAndSettle();
+      ScaffoldMessenger.of(tester.element(find.byType(ReaderPage)))
+          .removeCurrentSnackBar();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('下一章').first);
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)));
+      }
+      final nextReader =
+          tester.widget<ReaderPage>(find.byType(ReaderPage));
+      expect(nextReader.chapterId, 102);
+      expect(nextReader.initialTtsSource, 'online');
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      for (var i = 0; i < 4; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+      }
+      activeReaderAudioHandler = null;
+      unawaited(handler.dispose());
+      await tester.pump();
+      await tester.runAsync(ReaderContentCache.clear);
+      LKStore.animationsEnabled.value = true;
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(pathChannel, null);
+      messenger.setMockMethodCallHandler(ttsChannel, null);
+      messenger.setMockMethodCallHandler(ReaderVolumeKeys.channel, null);
+      messenger.setMockMessageHandler(wakeChannel, null);
+    }
   });
 }

@@ -5,6 +5,7 @@ import '../api/epub_catalog.dart';
 import '../api/lk_client.dart';
 import '../api/reader_cache.dart';
 import '../api/store.dart';
+import '../reader/reader_speech_session.dart';
 import 'avatar_cache.dart';
 import 'illustration_cache.dart';
 import 'epub/epub_download_service.dart';
@@ -23,6 +24,7 @@ class YomiruAppCache {
         '图片': DefaultCacheManager().emptyCache,
         '头像与勋章': SmallImagePreloads.clear,
         '小说插画': YomiruIllustrationCache.clear,
+        '听书音频缓存': () => SpeechAudioCache.clearAll(throwOnError: true),
         '书籍导出缓存': EpubDownloadService.clearAllTempFiles,
       });
     } finally {
@@ -56,6 +58,7 @@ class YomiruAppCache {
       _cacheManagerSize(YomiruIllustrationCache.manager),
       LKClient.shared.responseCacheSizeBytes(),
       LKStore.contentCacheSizeBytes(),
+      SpeechAudioCache.sizeBytes(),
       EpubDownloadService.calculateTempSizeBytes(),
     ]);
     return sizes.fold<int>(0, (total, size) => total + size);

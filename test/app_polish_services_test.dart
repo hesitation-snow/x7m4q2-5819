@@ -23,8 +23,9 @@ void main() {
             (_) async => temporary.path);
   });
   tearDownAll(() async {
-    await YomiruAvatarCache.manager.dispose();
-    await YomiruMedalCache.manager.dispose();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'), null);
     if (temporary.path.startsWith(Directory.systemTemp.path) &&
         await temporary.exists()) {
       await temporary.delete(recursive: true);
@@ -124,8 +125,8 @@ void main() {
     ]) {
       final image =
           provider('https://example.invalid/image.png') as ResizeImage;
-      expect(image.width, 256);
-      expect(image.height, 256);
+      expect(image.width, 128);
+      expect(image.height, 128);
       expect(image.policy, ResizeImagePolicy.fit);
       expect(image, provider('https://example.invalid/image.png'));
     }

@@ -343,7 +343,9 @@ class SystemTts {
 
   static String _normalizedPath(String path) {
     final absolute = File(path).absolute.path;
-    return Platform.isWindows ? absolute.toLowerCase() : absolute;
+    return Platform.isWindows
+        ? absolute.replaceAll('/', '\\').toLowerCase()
+        : absolute;
   }
 
   Future<void> pause() async {

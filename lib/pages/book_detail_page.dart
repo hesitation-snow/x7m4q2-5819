@@ -165,6 +165,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
   int _volumesPage = 0;
   bool _volumesHasMore = true;
   final _scroll = ScrollController();
+  final _moreMenuButtonKey = GlobalKey();
   bool _fabVisible = true;
   bool _readingActionEntranceScheduled = false;
   bool _readingActionEntrancePlayed = false;
@@ -907,8 +908,33 @@ class _BookDetailPageState extends State<BookDetailPage> {
     );
   }
 
-  void _shareBook(LKBook b) {
-    Share.share('https://www.lightnovel.fun/reader/${b.bookId}');
+  Future<void> _shareBook(LKBook b) async {
+    final url = 'https://www.lightnovel.fun/reader/${b.bookId}';
+    try {
+      final renderObject = _moreMenuButtonKey.currentContext?.findRenderObject() ??
+          context.findRenderObject();
+      Rect sharePositionOrigin;
+      if (renderObject is RenderBox &&
+          renderObject.hasSize &&
+          !renderObject.size.isEmpty) {
+        sharePositionOrigin =
+            renderObject.localToGlobal(Offset.zero) & renderObject.size;
+      } else {
+        final size = MediaQuery.maybeSizeOf(context) ?? const Size(400, 800);
+        sharePositionOrigin = Rect.fromLTWH(size.width / 2, 0, 1, 1);
+      }
+      if (sharePositionOrigin.isEmpty) {
+        final size = MediaQuery.maybeSizeOf(context) ?? const Size(400, 800);
+        sharePositionOrigin = Rect.fromLTWH(size.width / 2, 0, 1, 1);
+      }
+      await Share.share(
+        url,
+        subject: b.title,
+        sharePositionOrigin: sharePositionOrigin,
+      );
+    } catch (e) {
+      if (mounted) showLkError(context, '分享失败: $e');
+    }
   }
 
   Widget _bookHeader(LKBook book) {
@@ -1052,6 +1078,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
                             valueListenable: LKStore.epubDownloadEnabled,
                             builder: (context, enabled, _) {
                               return PopupMenuButton<String>(
+                                key: _moreMenuButtonKey,
                                 tooltip: '更多操作',
                                 position: PopupMenuPosition.under,
                                 offset: const Offset(0, 8),

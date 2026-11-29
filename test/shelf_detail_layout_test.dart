@@ -79,7 +79,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.widgetWithText(PopupMenuItem<String>, '有更新'));
         await tester.pumpAndSettle();
-        expect(find.text('1 部作品 · 默认顺序'), findsOneWidget);
+        expect(find.text('1 部作品 · 有更新 · 默认顺序'), findsOneWidget);
         expect(find.byKey(const ValueKey('shelf-book-2')), findsOneWidget);
         expect(find.byKey(const ValueKey('shelf-book-1')), findsNothing);
         expect(tester.takeException(), isNull);

@@ -569,6 +569,11 @@ Future<void> withReader(WidgetTester tester,
   } finally {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
     await tester.runAsync(ReaderContentCache.clear);
     LKApi.client = LKClient.shared;
     LKStore.animationsEnabled.value = true;

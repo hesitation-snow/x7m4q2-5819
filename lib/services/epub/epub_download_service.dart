@@ -284,10 +284,47 @@ class EpubDownloadService {
     }
   }
 
+  @visibleForTesting
+  static String sanitizeExportFileName({
+    required String title,
+    required bool exportIncomplete,
+    required bool exportAsTxt,
+    int maxBytes = 240,
+  }) {
+    var cleanTitle = title
+        .replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '')
+        .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')
+        .trim();
+    if (cleanTitle.isEmpty) {
+      cleanTitle = 'export';
+    }
+    final incompleteSuffix = exportIncomplete ? '_不完整版' : '';
+    final ext = exportAsTxt ? 'txt' : 'epub';
+    final tail = '$incompleteSuffix.$ext';
+    final tailBytes = utf8.encode(tail).length;
+    final budget = maxBytes - tailBytes;
+    if (budget <= 0) {
+      return tail.startsWith('.') ? 'export$tail' : tail;
+    }
+    final buffer = StringBuffer();
+    var usedBytes = 0;
+    for (final rune in cleanTitle.runes) {
+      final ch = String.fromCharCode(rune);
+      final chBytes = utf8.encode(ch).length;
+      if (usedBytes + chBytes > budget) break;
+      buffer.write(ch);
+      usedBytes += chBytes;
+    }
+    final safeBase = buffer.toString().trimRight();
+    return '${safeBase.isEmpty ? 'export' : safeBase}$tail';
+  }
+
   void _handleAccountChanged(String reason) {
     final task = currentTask.value;
     if (task == null || task.isTerminal) return;
-    _taskGeneration++;
+    final cleanupGeneration = ++_taskGeneration;
+    final packagingOutput = _activePackagingOutputPath;
+    _activePackagingOutputPath = null;
     _isPausedFlag = false;
     _isCanceledFlag = true;
     _closeDownloadClient();
@@ -296,15 +333,33 @@ class EpubDownloadService {
       phase: EpubTaskPhase.failed,
       statusMessage: reason,
     );
-    unawaited(_cleanupTaskDirectoryAfterStop(task));
+    unawaited(_cleanupTaskDirectoryAfterStop(
+      task,
+      cleanupGeneration: cleanupGeneration,
+      packagingOutput: packagingOutput,
+    ));
   }
 
-  Future<void> _cleanupTaskDirectoryAfterStop(EpubDownloadTask task) async {
+  Future<void> _cleanupTaskDirectoryAfterStop(
+    EpubDownloadTask task, {
+    required int cleanupGeneration,
+    String? packagingOutput,
+  }) async {
     try {
+      await _pauseCheckpoint;
+      await _metadataPreparation;
       await _activeRun;
       await _imageMapWriteTail;
       await _checkpointTail;
-      await _deleteTaskDirectory(task.bookId, ownerUid: task.ownerUid);
+      if (packagingOutput != null && packagingOutput.isNotEmpty) {
+        final outFile = File(packagingOutput);
+        if (await outFile.exists()) {
+          await outFile.delete().catchError((_) => outFile);
+        }
+      }
+      if (_taskGeneration == cleanupGeneration) {
+        await _deleteTaskDirectory(task.bookId, ownerUid: task.ownerUid);
+      }
     } catch (_) {}
   }
 
@@ -1291,13 +1346,14 @@ class EpubDownloadService {
       await exportsDir.create(recursive: true);
       if (_isCanceledFlag || _isPausedFlag) return;
 
-      // 文件名清洗，避免特殊符号（优先使用自定义/预设有效标题）
+      // 文件名清洗，避免特殊符号及超长标题导致文件系统 ENAMETOOLONG（优先使用自定义/预设有效标题）
       final effectiveTitle = task.effectiveTitle;
-      final safeTitle = effectiveTitle.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final incompleteSuffix = task.options.exportIncomplete ? '_不完整版' : '';
       final isTxt = task.options.exportAsTxt;
-      final ext = isTxt ? 'txt' : 'epub';
-      final fileName = '$safeTitle$incompleteSuffix.$ext';
+      final fileName = sanitizeExportFileName(
+        title: effectiveTitle,
+        exportIncomplete: task.options.exportIncomplete,
+        exportAsTxt: isTxt,
+      );
       final outputPath = '${exportsDir.path}/$fileName';
       _activePackagingOutputPath = outputPath;
 

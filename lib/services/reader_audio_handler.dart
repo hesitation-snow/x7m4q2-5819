@@ -77,6 +77,12 @@ class ReaderAudioHandler extends BaseAudioHandler
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   bool _sessionConfigured = false;
   bool _sessionActive = false;
+  int _sessionEpoch = 0;
+  Future<void>? _sessionConfiguring;
+  @visibleForTesting
+  Future<void> Function(bool activating)? beforeAudioSessionTransitionForTesting;
+  @visibleForTesting
+  Future<bool> Function(bool active)? setAudioSessionActiveForTesting;
   bool _continuousSessionPlaying = false;
   List<File> _files = const [];
   List<MediaItem> _items = const [];
@@ -412,38 +418,57 @@ class ReaderAudioHandler extends BaseAudioHandler
 
   Future<void> _activateSession({bool force = false}) async {
     if (!_configureSession || _disposed) return;
+    final epoch = ++_sessionEpoch;
     final session = await AudioSession.instance;
+    await beforeAudioSessionTransitionForTesting?.call(true);
+    if (_disposed || epoch != _sessionEpoch) return;
     if (!_sessionConfigured) {
-      await session.configure(const AudioSessionConfiguration.speech());
-      if (_disposed) return;
-      _sessionConfigured = true;
-      _subscriptions.add(
-        session.interruptionEventStream.listen((event) {
-          if (event.begin && !_disposed) {
-            _sessionActive = false;
-            unawaited(pause());
-          }
-        }),
-      );
-      _subscriptions.add(
-        session.becomingNoisyEventStream.listen((_) {
-          if (!_disposed) {
-            unawaited(pause());
-          }
-        }),
-      );
+      final configuring = _sessionConfiguring ??= () async {
+        try {
+          await session.configure(const AudioSessionConfiguration.speech());
+          if (_disposed || _sessionConfigured) return;
+          _sessionConfigured = true;
+          _subscriptions.add(
+            session.interruptionEventStream.listen((event) {
+              if (event.begin && !_disposed) {
+                _sessionActive = false;
+                unawaited(pause());
+              }
+            }),
+          );
+          _subscriptions.add(
+            session.becomingNoisyEventStream.listen((_) {
+              if (!_disposed) {
+                unawaited(pause());
+              }
+            }),
+          );
+        } finally {
+          _sessionConfiguring = null;
+        }
+      }();
+      await configuring;
+      if (_disposed || epoch != _sessionEpoch) return;
     }
     if (force || !_sessionActive) {
-      _sessionActive = await session.setActive(true);
+      final active = await (setAudioSessionActiveForTesting?.call(true) ??
+          session.setActive(true));
+      if (!_disposed && epoch == _sessionEpoch) {
+        _sessionActive = active;
+      }
     }
   }
 
   Future<void> _deactivateSession() async {
     if (!_configureSession) return;
+    final epoch = ++_sessionEpoch;
     _sessionActive = false;
     try {
       final session = await AudioSession.instance;
-      await session.setActive(false);
+      await beforeAudioSessionTransitionForTesting?.call(false);
+      if (epoch != _sessionEpoch) return;
+      await (setAudioSessionActiveForTesting?.call(false) ??
+          session.setActive(false));
     } catch (_) {
       // Best-effort during teardown.
     }
@@ -508,20 +533,21 @@ class ReaderAudioHandler extends BaseAudioHandler
     queue.add(<MediaItem>[item]);
     queueTitle.add(title);
     _loadingSource = true;
-    final directory = await _temporaryDirectory();
-    if (_disposed || generation != _sourceGeneration) return;
-    await directory.create(recursive: true);
-    final extension = mime == 'audio/mpeg' ? 'mp3' : 'wav';
-    final file = File(
-        '${directory.path}/yomiru-preview-${DateTime.now().microsecondsSinceEpoch}-$generation.$extension');
-    await file.writeAsBytes(bytes, flush: true);
-    if (_disposed || generation != _sourceGeneration) {
-      await file.delete();
-      return;
-    }
-    final previous = _previewFile;
-    _previewFile = file;
+    File? file;
+    File? previous;
     try {
+      final directory = await _temporaryDirectory();
+      if (_disposed || generation != _sourceGeneration) return;
+      await directory.create(recursive: true);
+      final extension = mime == 'audio/mpeg' ? 'mp3' : 'wav';
+      file = File(
+          '${directory.path}/yomiru-preview-${DateTime.now().microsecondsSinceEpoch}-$generation.$extension');
+      await file.writeAsBytes(bytes, flush: true);
+      if (_disposed || generation != _sourceGeneration) {
+        return;
+      }
+      previous = _previewFile;
+      _previewFile = file;
       await _activateSession(force: true);
       if (_disposed || generation != _sourceGeneration) return;
       await _player.setSource(ja.AudioSource.file(file.path));
@@ -535,9 +561,15 @@ class ReaderAudioHandler extends BaseAudioHandler
       if (!_disposed && generation == _sourceGeneration) {
         _loadingSource = false;
       }
-      if (previous != null && await previous.exists()) await previous.delete();
-      if (_disposed || generation != _sourceGeneration) {
-        if (await file.exists()) await file.delete();
+      if (previous != null) {
+        try {
+          if (await previous.exists()) await previous.delete();
+        } catch (_) {}
+      }
+      if (file != null && (_disposed || generation != _sourceGeneration)) {
+        try {
+          if (await file.exists()) await file.delete();
+        } catch (_) {}
       }
     }
   }

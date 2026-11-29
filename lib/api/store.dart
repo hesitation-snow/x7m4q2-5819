@@ -12,6 +12,7 @@ import 'medal_catalog.dart';
 import 'models.dart';
 import 'reader_cache.dart';
 import 'reading_session.dart';
+import '../reader/reader_speech_session.dart';
 import '../reader/reading_position.dart';
 import '../reader/reader_typography.dart';
 import '../reader/indicator_position.dart';
@@ -632,6 +633,7 @@ class LKStore {
         await ReaderContentCache.clear();
         if (previousUid > 0 && previousUid != uid) {
           await _removeAccountCaches(p, previousUid);
+          await SpeechAudioCache.clearAccountDir('uid:$previousUid');
         }
       }
       if (p.containsKey('security_key')) {
@@ -783,6 +785,9 @@ class LKStore {
       await p.remove('nickname');
       await p.remove('avatar');
       await _removeAccountCaches(p, cacheUid);
+      if (cacheUid > 0) {
+        await SpeechAudioCache.clearAccountDir('uid:$cacheUid');
+      }
       await responseCacheClear;
       await readerCacheClear;
     });

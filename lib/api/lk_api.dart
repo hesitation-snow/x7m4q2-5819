@@ -401,14 +401,17 @@ class LKApi {
   static Future<LKCommentPage> bookCommentPage(int bookId, int page,
       {int pageSize = 20, int commentId = 0}) async {
     final size = LKClient.clampPageSize(pageSize);
-    final d = await client.post('/api/new-content-read/get-book-comments', {
-      'book_id': bookId,
-      'page': page,
-      'pageSize': size,
-      'rating_filter': 'all',
-      'include_user_interactions': 1,
-      if (commentId > 0) 'comment_id': commentId,
-    });
+    final d = await client.post(
+      '/api/new-content-read/get-book-comments',
+      client.authed({
+        'book_id': bookId,
+        'page': page,
+        'pageSize': size,
+        'rating_filter': 'all',
+        'include_user_interactions': 1,
+        if (commentId > 0) 'comment_id': commentId,
+      }),
+    );
     return LKCommentPage.fromJson(d,
         fallbackPage: page, fallbackPageSize: size);
   }
@@ -421,16 +424,19 @@ class LKApi {
       int bookId, int volumeId, int page,
       {int pageSize = 20, int commentId = 0}) async {
     final size = LKClient.clampPageSize(pageSize);
-    final d = await client.post('/api/new-content-read/get-book-comments', {
-      'book_id': bookId,
-      'page': page,
-      'pageSize': size,
-      'rating_filter': 'all',
-      'include_user_interactions': 1,
-      'volume_id': volumeId,
-      'chapter_id': 0,
-      if (commentId > 0) 'comment_id': commentId,
-    });
+    final d = await client.post(
+      '/api/new-content-read/get-book-comments',
+      client.authed({
+        'book_id': bookId,
+        'page': page,
+        'pageSize': size,
+        'rating_filter': 'all',
+        'include_user_interactions': 1,
+        'volume_id': volumeId,
+        'chapter_id': 0,
+        if (commentId > 0) 'comment_id': commentId,
+      }),
+    );
     return LKCommentPage.fromJson(d,
         fallbackPage: page, fallbackPageSize: size);
   }

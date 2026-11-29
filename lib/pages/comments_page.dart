@@ -226,7 +226,9 @@ class _CommentsPageState extends State<CommentsPage> {
   }
 
   Future<void> _load({bool reset = true}) async {
-    if (!reset && (_loading || _loadingMore || !_hasMore)) return;
+    if (!reset && (_loading || _refreshing || _loadingMore || !_hasMore)) {
+      return;
+    }
     final requestSerial = reset ? ++_loadSerial : _loadSerial;
     final targetPage = reset ? 1 : _page + 1;
     final targetCursor = reset ? '' : _cursor;
@@ -1306,6 +1308,7 @@ class _CommentsPageState extends State<CommentsPage> {
     if (notification.metrics.axis == Axis.vertical &&
         notification.metrics.extentAfter < 480 &&
         !_loading &&
+        !_refreshing &&
         !_loadingMore &&
         _loadMoreError == null &&
         _hasMore) {
@@ -1327,9 +1330,14 @@ class _CommentsPageState extends State<CommentsPage> {
         ),
       );
     }
-    if (!_loadingMore) {
+    if (!_loading && !_refreshing && !_loadingMore) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_loadingMore && _loadMoreError == null && _hasMore) {
+        if (mounted &&
+            !_loading &&
+            !_refreshing &&
+            !_loadingMore &&
+            _loadMoreError == null &&
+            _hasMore) {
           unawaited(_load(reset: false));
         }
       });

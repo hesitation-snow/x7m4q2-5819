@@ -135,6 +135,7 @@ private final class ReaderTtsHandler: NSObject, AVSpeechSynthesizerDelegate {
 
   private let channel: FlutterMethodChannel
   private let liveSynthesizer = AVSpeechSynthesizer()
+  private let fileSynthesisQueue = DispatchQueue(label: "moe.yutro.yomiru.tts.file")
 
   private var selectedLocale: String?
   private var selectedVoiceId: String?
@@ -331,6 +332,7 @@ private final class ReaderTtsHandler: NSObject, AVSpeechSynthesizerDelegate {
       fileUrl: resolvedTargetUrl,
       voice: voice,
       rate: mappedRate,
+      queue: fileSynthesisQueue,
       result: result,
       onFinish: { [weak self] finishedJob in
         if let self = self, self.activeSynthesisJob === finishedJob {
@@ -573,9 +575,9 @@ private final class FileSynthesisJob: NSObject, AVSpeechSynthesizerDelegate {
   private let fileUrl: URL
   private let voice: AVSpeechSynthesisVoice?
   private let rate: Float
+  private let queue: DispatchQueue
   private let result: FlutterResult
   private let onFinish: (FileSynthesisJob) -> Void
-  private let queue = DispatchQueue(label: "moe.yutro.yomiru.tts.file")
   private let synthesizer = AVSpeechSynthesizer()
 
   private var audioFile: AVAudioFile?
@@ -588,6 +590,7 @@ private final class FileSynthesisJob: NSObject, AVSpeechSynthesizerDelegate {
     fileUrl: URL,
     voice: AVSpeechSynthesisVoice?,
     rate: Float,
+    queue: DispatchQueue,
     result: @escaping FlutterResult,
     onFinish: @escaping (FileSynthesisJob) -> Void
   ) {
@@ -596,6 +599,7 @@ private final class FileSynthesisJob: NSObject, AVSpeechSynthesizerDelegate {
     self.fileUrl = fileUrl
     self.voice = voice
     self.rate = rate
+    self.queue = queue
     self.result = result
     self.onFinish = onFinish
     super.init()
@@ -625,8 +629,27 @@ private final class FileSynthesisJob: NSObject, AVSpeechSynthesizerDelegate {
       utterance.rate = self.rate
 
       self.synthesizer.write(utterance) { [weak self] buffer in
-        self?.queue.async { [weak self] in
-          self?.handleBuffer(buffer)
+        guard let self = self else { return }
+        guard let pcmBuffer = buffer as? AVAudioPCMBuffer else {
+          self.queue.async { [weak self] in
+            self?.handleNonPcmBuffer()
+          }
+          return
+        }
+        if pcmBuffer.frameLength == 0 {
+          self.queue.async { [weak self] in
+            self?.completeIfReady()
+          }
+          return
+        }
+        guard let copiedBuffer = Self.copyPCMBuffer(pcmBuffer) else {
+          self.queue.async { [weak self] in
+            self?.handleNonPcmBuffer(message: "Failed to copy PCM audio buffer")
+          }
+          return
+        }
+        self.queue.async { [weak self] in
+          self?.handleBuffer(copiedBuffer)
         }
       }
     }
@@ -640,14 +663,47 @@ private final class FileSynthesisJob: NSObject, AVSpeechSynthesizerDelegate {
     }
   }
 
-  private func handleBuffer(_ buffer: AVAudioBuffer) {
-    guard !finished else { return }
-    guard let pcmBuffer = buffer as? AVAudioPCMBuffer else {
-      synthesizer.stopSpeaking(at: .immediate)
-      finishFailure(code: "SYNTHESIS_FAILED", message: "Unexpected non-PCM audio buffer")
-      return
+  private static func copyPCMBuffer(_ source: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+    let frameLength = source.frameLength
+    guard frameLength > 0,
+          let copy = AVAudioPCMBuffer(pcmFormat: source.format, frameCapacity: frameLength) else {
+      return nil
     }
-    if pcmBuffer.frameLength == 0 {
+    copy.frameLength = frameLength
+    let srcBuffers = UnsafeMutableAudioBufferListPointer(
+      UnsafeMutablePointer(mutating: source.audioBufferList)
+    )
+    let dstBuffers = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+    guard srcBuffers.count == dstBuffers.count else {
+      return nil
+    }
+    for index in 0..<srcBuffers.count {
+      let byteCount = Int(srcBuffers[index].mDataByteSize)
+      guard byteCount >= 0 else { return nil }
+      if byteCount == 0 {
+        dstBuffers[index].mDataByteSize = 0
+        continue
+      }
+      guard let srcData = srcBuffers[index].mData,
+            let dstData = dstBuffers[index].mData else {
+        return nil
+      }
+      let copyCount = min(byteCount, Int(dstBuffers[index].mDataByteSize))
+      dstData.copyMemory(from: srcData, byteCount: copyCount)
+      dstBuffers[index].mDataByteSize = UInt32(copyCount)
+    }
+    return copy
+  }
+
+  private func handleNonPcmBuffer(message: String = "Unexpected non-PCM audio buffer") {
+    guard !finished else { return }
+    synthesizer.stopSpeaking(at: .immediate)
+    finishFailure(code: "SYNTHESIS_FAILED", message: message)
+  }
+
+  private func handleBuffer(_ pcmBuffer: AVAudioPCMBuffer) {
+    guard !finished else { return }
+    if pcmBuffer.frameLength == 0 || (hasWrittenFrames && pcmBuffer.frameLength <= 1) {
       completeIfReady()
       return
     }

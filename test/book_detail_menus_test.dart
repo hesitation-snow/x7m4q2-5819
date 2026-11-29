@@ -72,6 +72,9 @@ void main() {
     expect(calls, hasLength(1));
     expect(
         calls.single.arguments['text'], 'https://www.lightnovel.fun/reader/42');
+    expect((calls.single.arguments['originWidth'] as num?) ?? 0, greaterThan(0));
+    expect(
+        (calls.single.arguments['originHeight'] as num?) ?? 0, greaterThan(0));
     await tester.tap(find.byTooltip('更多操作'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('书籍导出'));

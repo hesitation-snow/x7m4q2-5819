@@ -450,6 +450,101 @@ void main() {
         if (await temp.exists()) await temp.delete(recursive: true);
       }
     });
+
+    test('playBytes pre-try I/O error resets loading state for next playback',
+        () async {
+      final temp = await Directory.systemTemp.createTemp('audio-fail-');
+      var failTempDir = true;
+      final localHandler = ReaderAudioHandler(
+        player: FakeReaderAudioPlayer(),
+        configureAudioSession: false,
+        temporaryDirectory: () async {
+          if (failTempDir) {
+            throw const FileSystemException('temp dir unavailable');
+          }
+          return temp;
+        },
+      );
+      try {
+        await expectLater(
+          localHandler.playBytes(Uint8List.fromList([1, 2, 3]), title: 'Fail'),
+          throwsA(isA<FileSystemException>()),
+        );
+        failTempDir = false;
+        final file = File('${temp.path}/seg.mp3')..writeAsBytesSync([1, 2, 3]);
+        await localHandler.playFiles(
+          [file],
+          title: 'Recovered',
+          startIndex: 0,
+          onSegmentChanged: (_) {},
+          onCompleted: () {},
+        );
+        expect(localHandler.playbackState.valueOrNull?.playing, isTrue);
+      } finally {
+        await localHandler.dispose();
+        if (await temp.exists()) await temp.delete(recursive: true);
+      }
+    });
+
+    test(
+        'stale unbindTtsOwner deactivation does not override newer audio session activation',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final temp = await Directory.systemTemp.createTemp('audio-epoch-');
+      final localPlayer = FakeReaderAudioPlayer();
+      final localHandler = ReaderAudioHandler(
+        player: localPlayer,
+        configureAudioSession: true,
+        temporaryDirectory: () async => temp,
+      );
+      final activeCalls = <bool>[];
+      final deactivatePaused = Completer<void>();
+      final releaseDeactivate = Completer<void>();
+      localHandler.beforeAudioSessionTransitionForTesting = (activating) async {
+        if (!activating) {
+          if (!deactivatePaused.isCompleted) deactivatePaused.complete();
+          await releaseDeactivate.future;
+        }
+      };
+      localHandler.setAudioSessionActiveForTesting = (active) async {
+        activeCalls.add(active);
+        return active;
+      };
+      try {
+        localHandler.bindTtsOwner(
+          ownerKey: 'live-owner',
+          callbacks: TtsMediaCallbacks(
+            onPlay: () {},
+            onPause: () {},
+            onStop: () {},
+            onPrevious: () {},
+            onNext: () {},
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        localHandler.unbindTtsOwner('live-owner');
+        await deactivatePaused.future;
+
+        final file = File('${temp.path}/seg.wav')..writeAsBytesSync([1, 2, 3]);
+        await localHandler.playFiles(
+          [file],
+          title: 'Book',
+          startIndex: 0,
+          onSegmentChanged: (_) {},
+          onCompleted: () {},
+        );
+        releaseDeactivate.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        // The stale deactivation must be dropped by the epoch guard; no false call before dispose.
+        expect(activeCalls, isNotEmpty);
+        expect(activeCalls.every((v) => v == true), isTrue);
+      } finally {
+        localHandler.beforeAudioSessionTransitionForTesting = null;
+        await localHandler.dispose();
+        if (await temp.exists()) await temp.delete(recursive: true);
+      }
+    });
   });
 }
 
