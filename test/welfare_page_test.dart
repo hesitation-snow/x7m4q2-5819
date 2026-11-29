@@ -1030,7 +1030,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('免广告'), findsOneWidget);
+      expect(find.text('看广告'), findsOneWidget);
       expect(find.text('开启'), findsOneWidget);
       await tester.tap(find.text('开启'));
       await tester.pump();

@@ -283,24 +283,19 @@ private final class ReaderTtsHandler: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     var allowedRoots: [String] = [
-      FileManager.default.temporaryDirectory
-        .resolvingSymlinksInPath()
-        .standardizedFileURL
-        .path
+      normalizedPathForComparison(
+        canonicalFileURL(for: FileManager.default.temporaryDirectory)
+      )
     ]
     if let cachesUrl = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
       allowedRoots.append(
-        cachesUrl
-          .resolvingSymlinksInPath()
-          .standardizedFileURL
-          .path
+        normalizedPathForComparison(canonicalFileURL(for: cachesUrl))
       )
     }
-    let resolvedTargetUrl = URL(fileURLWithPath: rawPath)
-      .resolvingSymlinksInPath()
-      .standardizedFileURL
-    let resolvedTargetPath = resolvedTargetUrl.path
+    let resolvedTargetUrl = canonicalFileURL(for: URL(fileURLWithPath: rawPath))
+    let resolvedTargetPath = normalizedPathForComparison(resolvedTargetUrl)
     let isAllowedPath = allowedRoots.contains { root in
+      guard !root.isEmpty else { return false }
       let prefix = root.hasSuffix("/") ? root : root + "/"
       return resolvedTargetPath.hasPrefix(prefix) && resolvedTargetPath != root
     }
@@ -347,6 +342,43 @@ private final class ReaderTtsHandler: NSObject, AVSpeechSynthesizerDelegate {
     job.start()
   }
 
+  private func canonicalFileURL(for url: URL) -> URL {
+    let fileManager = FileManager.default
+    var current = url.standardizedFileURL
+    var missingComponents: [String] = []
+
+    while current.path != "/" && !fileManager.fileExists(atPath: current.path) {
+      let component = current.lastPathComponent
+      let parent = current.deletingLastPathComponent().standardizedFileURL
+      if parent.path == current.path {
+        break
+      }
+      if !component.isEmpty && component != "/" {
+        missingComponents.append(component)
+      }
+      current = parent
+    }
+
+    var resolved = current.resolvingSymlinksInPath().standardizedFileURL
+    for component in missingComponents.reversed() {
+      resolved.appendPathComponent(component)
+    }
+    return resolved.standardizedFileURL
+  }
+
+  private func normalizedPathForComparison(_ url: URL) -> String {
+    var path = url.standardizedFileURL.path
+    if path == "/private/var" || path.hasPrefix("/private/var/") {
+      path.removeFirst("/private".count)
+    } else if path == "/private/tmp" || path.hasPrefix("/private/tmp/") {
+      path.removeFirst("/private".count)
+    }
+    while path.count > 1 && path.hasSuffix("/") {
+      path.removeLast()
+    }
+    return path
+  }
+
   private func stopAll() {
     activeSynthesisJob?.cancel()
     activeSynthesisJob = nil
@@ -356,7 +388,7 @@ private final class ReaderTtsHandler: NSObject, AVSpeechSynthesizerDelegate {
   private func configureAudioSessionForLiveSpeech() {
     do {
       let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+      try session.setCategory(.playback, mode: .spokenAudio, options: [])
       try session.setActive(true)
     } catch {
       // Ignore session activation failures on simulator or restricted states.

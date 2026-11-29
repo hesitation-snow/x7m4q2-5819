@@ -461,6 +461,17 @@ void main() {
     final cancelSnippet = appDelegate.substring(cancelStart, cancelStart + 220);
     expect(cancelSnippet, isNot(contains('[weak self]')));
     expect(appDelegate, contains('configureAudioSessionForLiveSpeech()'));
+    expect(appDelegate, contains('canonicalFileURL'));
+    expect(appDelegate, contains('normalizedPathForComparison'));
+    expect(appDelegate, contains('/private/var/'));
+    expect(appDelegate, contains('/private/tmp/'));
+    final liveSessionStart =
+        appDelegate.indexOf('func configureAudioSessionForLiveSpeech()');
+    expect(liveSessionStart, greaterThan(0));
+    final liveSessionSnippet =
+        appDelegate.substring(liveSessionStart, liveSessionStart + 260);
+    expect(liveSessionSnippet, contains('options: []'));
+    expect(liveSessionSnippet, isNot(contains('.duckOthers')));
     expect(appDelegate, contains('runOnMain'));
 
     final podfile = File('ios/Podfile').readAsStringSync();
