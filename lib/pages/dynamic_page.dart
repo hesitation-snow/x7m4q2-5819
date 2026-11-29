@@ -7,7 +7,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
+import '../widgets/safe_sliver_masonry_grid.dart';
 
 import '../api/lk_api.dart';
 import '../api/lk_client.dart';
@@ -101,6 +101,7 @@ class _DynamicPageState extends State<DynamicPage> {
   final ValueNotifier<double> _topBarFrac = ValueNotifier<double>(1.0);
   final ScrollController _scrollController = ScrollController();
   List<LKDynamicItem> _visibleItems = const [];
+  int _layoutVersion = 0;
   // Reserve the real chip touch target and scaled title height in the
   // collapsing header, rather than clipping the controls at the old 100px.
   double get _topBarFlex =>
@@ -133,6 +134,7 @@ class _DynamicPageState extends State<DynamicPage> {
       !(item.bookMarkedBrave || LKStore.isBraveBook(item.bookId));
 
   void _rebuildVisibleItems() {
+    final prevKeys = _visibleItems.map(_dynamicKey).toList(growable: false);
     final hideBrave = LKStore.hideBraveBooks.value;
     final visible = _items.where((item) {
       if (_contentFilter == 'book' && !item.isWorkPost) return false;
@@ -148,7 +150,14 @@ class _DynamicPageState extends State<DynamicPage> {
       final order = _compareDynamicItems(a.value, b.value);
       return order == 0 ? a.key.compareTo(b.key) : order;
     });
-    _visibleItems = indexed.map((entry) => entry.value).toList();
+    final nextVisible = indexed.map((entry) => entry.value).toList();
+    final isPureAppend = nextVisible.length >= prevKeys.length &&
+        prevKeys.asMap().entries.every(
+            (entry) => _dynamicKey(nextVisible[entry.key]) == entry.value);
+    if (!isPureAppend) {
+      _layoutVersion++;
+    }
+    _visibleItems = nextVisible;
   }
 
   void _onBraveFilterChanged() {
@@ -899,7 +908,9 @@ class _DynamicPageState extends State<DynamicPage> {
             return _mediaTile(item,
                 width: constraints.maxWidth, height: height);
           }
-          final size = (constraints.maxWidth - 12) / 3;
+          final size = ((constraints.maxWidth - 12) / 3)
+              .clamp(0.0, double.infinity)
+              .toDouble();
           return Wrap(
             spacing: 6,
             runSpacing: 6,
@@ -1054,11 +1065,9 @@ class _DynamicPageState extends State<DynamicPage> {
                                     physics:
                                         const AlwaysScrollableScrollPhysics(),
                                     slivers: [
-                                      SliverMasonryGrid(
-                                        gridDelegate:
-                                            SliverSimpleGridDelegateWithFixedCrossAxisCount(
-                                          crossAxisCount: columns,
-                                        ),
+                                      SliverSafeMasonryGrid(
+                                        crossAxisCount: columns,
+                                        layoutVersion: _layoutVersion,
                                         mainAxisSpacing: 0,
                                         crossAxisSpacing: 0,
                                         delegate: SliverChildBuilderDelegate(
