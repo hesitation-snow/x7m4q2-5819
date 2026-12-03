@@ -1,7 +1,7 @@
 <div align="center">
 
-<a href="https://github.com/hesitation-snow/Yomiru/releases/latest" title="Yomiru — 把轻之国度装进你的口袋">
-  <img src="assets/readme/hero.svg" alt="Yomiru — 把轻之国度装进你的口袋" width="100%">
+<a href="https://github.com/hesitation-snow/Yomiru/releases/latest" title="Yomiru — 轻之国度第三方阅读客户端">
+  <img src="assets/readme/hero.svg" alt="Yomiru — 轻之国度第三方阅读客户端" width="100%">
 </a>
 
 <br>
@@ -11,7 +11,7 @@
 [![License](https://img.shields.io/github/license/hesitation-snow/Yomiru?style=for-the-badge&color=60a5fa)](./LICENSE)
 [![Platforms](https://img.shields.io/badge/Android%20%7C%20iOS-Flutter%203-10b981?style=for-the-badge&logo=flutter&logoColor=white)](https://github.com/hesitation-snow/Yomiru/releases/latest)
 
-**「 把轻之国度装进你的口袋 」** —— 基于 Flutter 打造的轻之国度第三方阅读器，支持小说阅读、双端听书与社区浏览。
+**Yomiru** 是一款基于 Flutter 打造的轻之国度第三方阅读客户端，支持小说阅读、双端听书与社区浏览。
 
 </div>
 
