@@ -10,6 +10,7 @@
 [![GitHub Release](https://img.shields.io/github/v/release/hesitation-snow/Yomiru?style=for-the-badge&logo=githubactions&color=e05895)](https://github.com/hesitation-snow/Yomiru/releases/latest)
 [![License](https://img.shields.io/github/license/hesitation-snow/Yomiru?style=for-the-badge&color=60a5fa)](./LICENSE)
 [![Platforms](https://img.shields.io/badge/Android%20%7C%20iOS-Flutter%203-10b981?style=for-the-badge&logo=flutter&logoColor=white)](https://github.com/hesitation-snow/Yomiru/releases/latest)
+[![Telegram](https://img.shields.io/badge/Telegram-群组-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/FurippuFurappazu)
 
 **Yomiru** 是一款基于 Flutter 打造的轻之国度第三方阅读客户端，支持小说阅读、双端听书与社区浏览。
 
@@ -62,9 +63,9 @@ flutter build apk --release
 
 ## ✦ 说明与反馈
 
-- **数据与隐私**：作品与账号数据来自轻之国度服务；登录会话凭据通过 `flutter_secure_storage` 保存，阅读偏好与缓存保存在本机私有目录。
-- **问题反馈**：连接异常请先在浏览器确认轻之国度官网能否正常访问；反馈与交流可在应用内 **设置 → 反馈问题**、[GitHub Issues](https://github.com/hesitation-snow/Yomiru/issues) 或 [Telegram 讨论群组](https://t.me/FurippuFurappazu) 联系。
-- **开源协议**：代码采用 [MIT License](./LICENSE)；第三方依赖、轻之国度站点内容及相关资源分别适用各自许可。
+- **数据与隐私**：内容来自轻之国度服务；登录凭据通过 `flutter_secure_storage` 加密保存，偏好与缓存存于本机私有目录。
+- **问题反馈**：先确认官网可正常访问，再通过应用内反馈、[GitHub Issues](https://github.com/hesitation-snow/Yomiru/issues) 或 [Telegram 群组](https://t.me/FurippuFurappazu) 联系。
+- **开源协议**：[MIT License](./LICENSE)。
 
 <br>
 
