@@ -61,11 +61,9 @@ flutter build apk --release
 
 </details>
 
-## ✦ 说明与反馈
+## ✦ 开源协议
 
-- **数据与隐私**：内容来自轻之国度服务；登录凭据通过 `flutter_secure_storage` 加密保存，偏好与缓存存于本机私有目录。
-- **问题反馈**：先确认官网可正常访问，再通过应用内反馈、[GitHub Issues](https://github.com/hesitation-snow/Yomiru/issues) 或 [Telegram 群组](https://t.me/FurippuFurappazu) 联系。
-- **开源协议**：[MIT License](./LICENSE)。
+本项目基于 [MIT License](./LICENSE) 开源。
 
 <br>
 
