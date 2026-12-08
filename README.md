@@ -1,18 +1,20 @@
 <div align="center">
 
 <a href="https://github.com/hesitation-snow/Yomiru/releases/latest" title="Yomiru — 轻之国度第三方阅读客户端">
-  <img src="assets/readme/hero.svg" alt="Yomiru — 轻之国度第三方阅读客户端" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/hero.svg">
+    <img src="assets/readme/hero.svg" alt="Yomiru — 轻之国度第三方阅读客户端" width="100%">
+  </picture>
 </a>
 
 <br>
 
-[![GitHub Stars](https://img.shields.io/github/stars/hesitation-snow/Yomiru?style=for-the-badge&logo=github&color=8b6eff)](https://github.com/hesitation-snow/Yomiru/stargazers)
-[![GitHub Release](https://img.shields.io/github/v/release/hesitation-snow/Yomiru?style=for-the-badge&logo=githubactions&color=e05895)](https://github.com/hesitation-snow/Yomiru/releases/latest)
-[![License](https://img.shields.io/github/license/hesitation-snow/Yomiru?style=for-the-badge&color=60a5fa)](./LICENSE)
-[![Platforms](https://img.shields.io/badge/Android%20%7C%20iOS-Flutter%203-10b981?style=for-the-badge&logo=flutter&logoColor=white)](https://github.com/hesitation-snow/Yomiru/releases/latest)
-[![Telegram](https://img.shields.io/badge/Telegram-群组-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/FurippuFurappazu)
-
-**Yomiru** 是一款基于 Flutter 打造的轻之国度第三方阅读客户端，支持小说阅读、双端听书与社区浏览。
+[![GitHub Stars](https://img.shields.io/github/stars/hesitation-snow/Yomiru?style=for-the-badge&logo=github&labelColor=231938&color=8b6eff)](https://github.com/hesitation-snow/Yomiru/stargazers)
+[![GitHub Release](https://img.shields.io/github/v/release/hesitation-snow/Yomiru?style=for-the-badge&logo=githubactions&labelColor=231938&color=e05895)](https://github.com/hesitation-snow/Yomiru/releases/latest)
+[![License](https://img.shields.io/github/license/hesitation-snow/Yomiru?style=for-the-badge&labelColor=231938&color=7c8cf8)](./LICENSE)
+[![Platforms](https://img.shields.io/badge/Android%20%7C%20iOS-Flutter%203-6d72f6?style=for-the-badge&logo=flutter&logoColor=white&labelColor=231938)](https://github.com/hesitation-snow/Yomiru/releases/latest)
+[![Telegram](https://img.shields.io/badge/Telegram-群组-4ea8de?style=for-the-badge&logo=telegram&logoColor=white&labelColor=231938)](https://t.me/FurippuFurappazu)
 
 </div>
 
@@ -49,7 +51,7 @@
 前往 [GitHub Releases](https://github.com/hesitation-snow/Yomiru/releases/latest) 获取最新版本的 Android（`.apk`）与 iOS（`.ipa`）安装包。
 
 <details>
-<summary><b>从源码构建（Flutter 3.47.0 / Dart &gt;=3.12.0）</b></summary>
+<summary><b>从源码构建（Flutter 3 / Dart &gt;=3.12）</b></summary>
 
 ```bash
 git clone https://github.com/hesitation-snow/Yomiru.git
