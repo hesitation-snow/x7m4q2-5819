@@ -66,11 +66,3 @@ flutter build apk --release
 ## ✦ 开源协议
 
 本项目基于 [MIT License](./LICENSE) 开源。
-
-<br>
-
-<div align="center">
-  <a href="https://github.com/hesitation-snow/Yomiru/releases/latest">
-    <img src="assets/readme/cta.svg" alt="终章 · 翻开下一章" width="100%">
-  </a>
-</div>
