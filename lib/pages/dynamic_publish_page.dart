@@ -31,6 +31,8 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
   final _titleFocusNode = FocusNode();
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
+  final ValueNotifier<bool> _hasDraftNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _hasBodyTextNotifier = ValueNotifier<bool>(false);
   bool _composerFocused = false;
   final _picker = ImagePicker();
   final _media = <LKDynamicMedia>[];
@@ -90,9 +92,18 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
     }
   }
 
+  void _syncDraftNotifiers() {
+    final draft = _hasDraft;
+    if (_hasDraftNotifier.value != draft) _hasDraftNotifier.value = draft;
+    final body = _controller.text.trim().isNotEmpty;
+    if (_hasBodyTextNotifier.value != body) _hasBodyTextNotifier.value = body;
+  }
+
   @override
   void initState() {
     super.initState();
+    _titleController.addListener(_syncDraftNotifiers);
+    _controller.addListener(_syncDraftNotifiers);
     _titleFocusNode.addListener(_handleComposerFocusChange);
     _focusNode.addListener(_handleComposerFocusChange);
     final initial = widget.initialTopic;
@@ -115,6 +126,10 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
   @override
   void dispose() {
     _transitionTimer?.cancel();
+    _titleController.removeListener(_syncDraftNotifiers);
+    _controller.removeListener(_syncDraftNotifiers);
+    _hasDraftNotifier.dispose();
+    _hasBodyTextNotifier.dispose();
     _titleFocusNode
       ..removeListener(_handleComposerFocusChange)
       ..dispose();
@@ -322,13 +337,21 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
     if (_uploading || _media.length >= 9) return;
     final session = SessionStamp();
     _hideEmojiPanel();
-    final file = await _picker.pickImage(
-        source: ImageSource.gallery, imageQuality: 88, maxWidth: 2048);
-    if (file == null || !mounted || !session.isCurrent) return;
+    final remaining = 9 - _media.length;
+    final files = await _picker.pickMultiImage(
+      imageQuality: 88,
+      maxWidth: 2048,
+      limit: remaining > 1 ? remaining : null,
+    );
+    if (files.isEmpty || !mounted || !session.isCurrent) return;
     setState(() => _uploading = true);
     try {
-      final uploaded = await LKApi.uploadDynamicImage(file.path);
-      if (mounted && session.isCurrent) setState(() => _media.add(uploaded));
+      for (final file in files.take(remaining)) {
+        final uploaded = await LKApi.uploadDynamicImage(file.path);
+        if (!mounted || !session.isCurrent) return;
+        setState(() => _media.add(uploaded));
+        _syncDraftNotifiers();
+      }
     } catch (e) {
       if (mounted && session.isCurrent) showLkError(context, e);
     } finally {
@@ -474,7 +497,7 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
                     color: scheme.onSurface,
                   ),
                   decoration: InputDecoration(
-                    hintText: '好的标题更容易获得支持，选填 20 字',
+                    hintText: '好的标题更容易获得支持，选填，最多 48 字',
                     hintStyle: theme.textTheme.bodyMedium?.copyWith(
                       fontSize: 15,
                       fontWeight: FontWeight.w400,
@@ -900,10 +923,9 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
         _keyboardTransitioning ||
         _composerFocused ||
         inset > 0;
-    return ListenableBuilder(
-      listenable: Listenable.merge([_titleController, _controller]),
-      builder: (context, _) {
-        final hasDraft = _hasDraft;
+    return ValueListenableBuilder<bool>(
+      valueListenable: _hasDraftNotifier,
+      builder: (context, hasDraft, scaffoldChild) {
         return PopScope(
           canPop: !inputActive && !hasDraft && !_uploading && !_publishing,
           onPopInvokedWithResult: (didPop, _) {
@@ -914,54 +936,56 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
               unawaited(_confirmDiscardAndPop());
             }
           },
-          child: Scaffold(
-            resizeToAvoidBottomInset: false,
-            appBar: AppBar(
-              backgroundColor: Colors.transparent,
-              surfaceTintColor: Colors.transparent,
-              scrolledUnderElevation: 0,
-              centerTitle: true,
-              leading: IconButton(
-                tooltip: '返回',
-                onPressed: () {
-                  _dismissInput();
-                  unawaited(_confirmDiscardAndPop());
-                },
-                icon: const Icon(Icons.close_rounded),
-              ),
-              title: Text(
-                '发布动态',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              actions: [
-                Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: Builder(
-                    builder: (context) {
-                      final hasText = _controller.text.trim().isNotEmpty;
-                      return FilledButton(
-                        style: FilledButton.styleFrom(
-                          shape: const StadiumBorder(),
-                          minimumSize: const Size(68, 36),
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
-                          backgroundColor: hasText
-                              ? scheme.primary
-                              : scheme.surfaceContainerHighest,
-                          foregroundColor: hasText
-                              ? scheme.onPrimary
-                              : scheme.onSurfaceVariant,
-                        ),
-                        onPressed:
-                            _publishing || _uploading ? null : _publish,
-                        child: Text(_publishing ? '发布中' : '发布'),
-                      );
-                    },
-                  ),
-                ),
-              ],
+          child: scaffoldChild!,
+        );
+      },
+      child: Scaffold(
+        resizeToAvoidBottomInset: false,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+          centerTitle: true,
+          leading: IconButton(
+            tooltip: '返回',
+            onPressed: () {
+              _dismissInput();
+              unawaited(_confirmDiscardAndPop());
+            },
+            icon: const Icon(Icons.close_rounded),
+          ),
+          title: Text(
+            '发布动态',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w600,
             ),
+          ),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _hasBodyTextNotifier,
+                builder: (context, hasText, _) {
+                  return FilledButton(
+                    style: FilledButton.styleFrom(
+                      shape: const StadiumBorder(),
+                      minimumSize: const Size(68, 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      backgroundColor: hasText
+                          ? scheme.primary
+                          : scheme.surfaceContainerHighest,
+                      foregroundColor: hasText
+                          ? scheme.onPrimary
+                          : scheme.onSurfaceVariant,
+                    ),
+                    onPressed: _publishing || _uploading ? null : _publish,
+                    child: Text(_publishing ? '发布中' : '发布'),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
         body: Column(
           children: [
             Expanded(
@@ -988,8 +1012,6 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
           ],
         ),
       ),
-        );
-      },
     );
   }
 }

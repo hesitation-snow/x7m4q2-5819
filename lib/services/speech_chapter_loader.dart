@@ -338,7 +338,7 @@ class SpeechChapterLoader {
               !entry.$2.isDivider && entry.$2.text != '(本章暂无内容)')
           .map((entry) => SpeechTextBlock(
                 blockIndex: entry.$1,
-                text: entry.$2.text,
+                text: entry.$2.speakableText,
                 image: entry.$2.imageUrl,
               )),
     )

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yomiru/api/medal_catalog.dart';
+import 'package:yomiru/api/models.dart';
 
 Map<String, dynamic> page(int cur, List<int> ids,
         {int total = 5, int size = 2, bool grouped = false}) =>
@@ -109,5 +110,136 @@ void main() {
           }),
       throwsStateError,
     );
+  });
+
+  test('extractTaskMedalMatcherOrNull ignores empty responses and avoids task_id collisions',
+      () {
+    expect(extractTaskMedalMatcherOrNull(<String, dynamic>{}), isNull);
+    expect(
+      extractTaskMedalMatcherOrNull({
+        'exchange_medals': [
+          {'goods_id': 9, 'name': '兑换徽章'}
+        ],
+      }),
+      isNull,
+    );
+
+    final matcher = extractTaskMedalMatcherOrNull({
+      'task_medals': [
+        {
+          'title': '签到阶段',
+          'items': [
+            {
+              'task_id': 99,
+              'medal_id': 12,
+              'name': '每日任务勋章',
+              'image': '/medals/task_12.png?v=1',
+            },
+          ],
+        },
+        {
+          'task_id': 5,
+          'name': '纯名称任务勋章',
+          'icon': 'https://API.lightnovel.fun/medals/task_name.png#frag',
+        },
+      ],
+    });
+    expect(matcher, isNotNull);
+    expect(
+        matcher!.matches(LKMedal(medalId: 12, name: '任意名称')), isTrue);
+    expect(
+        matcher.matches(LKMedal(medalId: 1, name: ' 纯名称任务勋章 ')), isTrue);
+    expect(
+      matcher.matches(LKMedal(
+          medalId: 1, image: 'https://api.lightnovel.fun/medals/task_12.png')),
+      isTrue,
+    );
+    expect(matcher.matches(LKMedal(medalId: 99, name: '普通兑换勋章')), isFalse);
+    expect(matcher.matches(LKMedal(medalId: 5, name: '同编号兑换勋章')), isFalse);
+    expect(
+      matcher.matches(LKMedal.fromJson({
+        'medal_id': 77,
+        'name': '自带标记',
+        'category': 'task',
+      })),
+      isTrue,
+    );
+  });
+
+  test('selectMyTabDisplayMedals keeps all non-task medals and puts equipped first',
+      () {
+    final taskMatcher = extractTaskMedalMatcher({
+      'task_medals': [
+        {'medal_id': 1, 'name': '任务一'},
+        {'medal_id': 2, 'name': '任务二'},
+      ],
+    });
+    final medals = [
+      LKMedal(medalId: 1, name: '任务一', equipped: true),
+      LKMedal(medalId: 10, name: '未佩戴1', equipped: false),
+      LKMedal(medalId: 11, name: '已佩戴1', equipped: true),
+      LKMedal(medalId: 2, name: '任务二', equipped: false),
+      LKMedal(medalId: 12, name: '未佩戴2', equipped: false),
+      LKMedal(medalId: 13, name: '已佩戴2', equipped: true),
+      LKMedal(medalId: 14, name: '未佩戴3', equipped: false),
+      LKMedal(medalId: 15, name: '已佩戴3', equipped: true),
+      LKMedal(medalId: 16, name: '未佩戴4', equipped: false),
+    ];
+
+    final result = selectMyTabDisplayMedals(medals, taskMatcher);
+    expect(result.map((m) => m.name).toList(), [
+      '已佩戴1',
+      '已佩戴2',
+      '已佩戴3',
+      '未佩戴1',
+      '未佩戴2',
+      '未佩戴3',
+      '未佩戴4',
+    ]);
+  });
+
+  test('normalizeMedalImageUrl, null filtering, double IDs, merge and kind check', () {
+    expect(
+      normalizeMedalImageUrl('//cdn.example.com/medal.png'),
+      'https://cdn.example.com/medal.png',
+    );
+    expect(
+      normalizeMedalImageUrl('/medals/a.png'),
+      'https://api.lightnovel.fun/medals/a.png',
+    );
+
+    final restored = TaskMedalMatcher.fromJson({
+      'medal_ids': [12.0, '15'],
+      'names': [null, ' 任务徽章 '],
+      'images': [null, '//cdn.example.com/task.png'],
+    });
+    expect(restored.medalIds, {12, 15});
+    expect(restored.names, {'任务徽章'});
+    expect(restored.images, {'https://cdn.example.com/task.png'});
+
+    final merged = restored.merge(const TaskMedalMatcher(medalIds: {99}));
+    expect(merged.medalIds, {12, 15, 99});
+
+    final extracted = extractTaskMedalMatcherOrNull({
+      'task': <dynamic>[],
+      'task_medal_groups': [
+        {
+          'medal_id': 77.0,
+          'image': '//cdn.example.com/parent.png',
+          'stages': [
+            {'medal_id': 78.0, 'name': '阶段子勋章'},
+          ],
+        },
+      ],
+    });
+    expect(extracted, isNotNull);
+    expect(extracted!.medalIds, containsAll([77, 78]));
+
+    final medal = LKMedal.fromJson({
+      'medal_id': 88,
+      'category': 'normal',
+      'source': 'task',
+    });
+    expect(medal.isTask, isTrue);
   });
 }

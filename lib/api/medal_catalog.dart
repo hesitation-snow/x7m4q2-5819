@@ -1,11 +1,322 @@
 import 'dart:convert';
 
+import 'models.dart';
+
 /// Compile-time default for the laboratory toggle; runtime preference overrides it.
 const allMedalsBuild = bool.fromEnvironment('YOMIRU_ALL_MEDALS');
 
+String normalizeMedalImageUrl(String value) {
+  final image = value.trim();
+  if (image.isEmpty) return '';
+  final lower = image.toLowerCase();
+  if (lower.startsWith('http://') || lower.startsWith('https://')) {
+    return image;
+  }
+  if (image.startsWith('//')) return 'https:$image';
+  if (image.startsWith('/')) return 'https://api.lightnovel.fun$image';
+  return image;
+}
+
+String _normalizeMedalImageKey(String value) {
+  final url = normalizeMedalImageUrl(value);
+  if (url.isEmpty) return '';
+  final parsed = Uri.tryParse(url);
+  if (parsed != null && parsed.hasAuthority) {
+    return Uri(
+      scheme: parsed.scheme.toLowerCase(),
+      host: parsed.host.toLowerCase(),
+      path: parsed.path,
+    ).toString();
+  }
+  return url.split('#').first.split('?').first.trim().toLowerCase();
+}
+
+class TaskMedalMatcher {
+  const TaskMedalMatcher({
+    this.medalIds = const <int>{},
+    this.names = const <String>{},
+    this.images = const <String>{},
+  });
+
+  static const empty = TaskMedalMatcher();
+
+  final Set<int> medalIds;
+  final Set<String> names;
+  final Set<String> images;
+
+  bool get isEmpty => medalIds.isEmpty && names.isEmpty && images.isEmpty;
+
+  bool matches(LKMedal medal) {
+    if (medal.isTask) return true;
+    if (medal.medalId > 0 && medalIds.contains(medal.medalId)) return true;
+    final normName = medal.name.trim().toLowerCase();
+    if (normName.isNotEmpty && names.contains(normName)) return true;
+    final normImage = _normalizeMedalImageKey(medal.image);
+    if (normImage.isNotEmpty && images.contains(normImage)) return true;
+    return false;
+  }
+
+  TaskMedalMatcher merge(TaskMedalMatcher other) {
+    if (other.isEmpty) return this;
+    if (isEmpty) return other;
+    return TaskMedalMatcher(
+      medalIds: Set<int>.unmodifiable({...medalIds, ...other.medalIds}),
+      names: Set<String>.unmodifiable({...names, ...other.names}),
+      images: Set<String>.unmodifiable({...images, ...other.images}),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'medal_ids': medalIds.toList(),
+        'names': names.toList(),
+        'images': images.toList(),
+      };
+
+  factory TaskMedalMatcher.fromJson(Map<String, dynamic> j) {
+    final ids = <int>{};
+    final rawIds = j['medal_ids'];
+    if (rawIds is List) {
+      for (final value in rawIds) {
+        final id = value is num ? value.toInt() : int.tryParse('$value');
+        if (id != null && id > 0) ids.add(id);
+      }
+    }
+    final names = <String>{};
+    final rawNames = j['names'];
+    if (rawNames is List) {
+      for (final value in rawNames) {
+        if (value == null) continue;
+        final name = '$value'.trim().toLowerCase();
+        if (name.isNotEmpty) names.add(name);
+      }
+    }
+    final images = <String>{};
+    final rawImages = j['images'];
+    if (rawImages is List) {
+      for (final value in rawImages) {
+        if (value == null) continue;
+        final image = _normalizeMedalImageKey('$value');
+        if (image.isNotEmpty) images.add(image);
+      }
+    }
+    return TaskMedalMatcher(
+      medalIds: Set<int>.unmodifiable(ids),
+      names: Set<String>.unmodifiable(names),
+      images: Set<String>.unmodifiable(images),
+    );
+  }
+}
+
+const Set<String> _taskCenterKeys = {
+  'task_medal_groups',
+  'taskmedalgroups',
+  'task_medal_list',
+  'taskmedallist',
+  'task_medals',
+  'taskmedals',
+  'task_groups',
+  'taskgroups',
+  'medal_tasks',
+  'achievement_medals',
+  'task_list',
+  'tasks',
+  'task',
+};
+
+bool _hasPayloadContent(dynamic value) {
+  if (value is List) return value.isNotEmpty;
+  if (value is Map) return value.isNotEmpty;
+  return false;
+}
+
+dynamic _findTaskCenterPayload(dynamic value, [int depth = 0]) {
+  if (depth > 5 || value is! Map) return null;
+  dynamic emptyFallback;
+  for (final entry in value.entries) {
+    final key = entry.key.toString().toLowerCase();
+    if (_taskCenterKeys.contains(key) && entry.value != null) {
+      if (_hasPayloadContent(entry.value)) return entry.value;
+      emptyFallback ??= entry.value;
+    }
+  }
+  for (final child in value.values) {
+    final found = _findTaskCenterPayload(child, depth + 1);
+    if (_hasPayloadContent(found)) return found;
+    emptyFallback ??= found;
+  }
+  return emptyFallback;
+}
+
+List<Map<String, dynamic>> _asMedalMapList(dynamic value) {
+  if (value is! List) return const [];
+  return value
+      .whereType<Map>()
+      .map((item) => Map<String, dynamic>.from(item))
+      .toList();
+}
+
+dynamic _unwrapTaskListPayload(dynamic value, [int depth = 0]) {
+  if (value is List) return value;
+  if (depth > 4 || value is! Map) return null;
+  for (final key in const [
+    'groups',
+    'group_list',
+    'items',
+    'list',
+    'medals',
+    'stages',
+    'data',
+  ]) {
+    final child = value[key];
+    if (child is List) return child;
+    final nested = _unwrapTaskListPayload(child, depth + 1);
+    if (nested is List) return nested;
+  }
+  return null;
+}
+
+List<Map<String, dynamic>>? _taskChildMaps(Map<String, dynamic> item) {
+  for (final key in const [
+    'items',
+    'list',
+    'medals',
+    'stages',
+    'children',
+    'goods',
+    'medal_list',
+    'reward_list',
+    'exchange_list',
+  ]) {
+    final list = _asMedalMapList(item[key]);
+    if (list.isNotEmpty) return list;
+  }
+  return null;
+}
+
+TaskMedalMatcher? extractTaskMedalMatcherOrNull(
+    Map<String, dynamic> centerData) {
+  final raw = _findTaskCenterPayload(centerData);
+  if (raw == null) return null;
+
+  final grouped = raw is Map
+      ? raw.entries
+          .where((entry) => _asMedalMapList(entry.value).isNotEmpty)
+          .map((entry) => <String, dynamic>{
+                'title': entry.key.toString(),
+                'items': entry.value,
+              })
+          .toList()
+      : const <Map<String, dynamic>>[];
+  final list = grouped.isNotEmpty
+      ? grouped
+      : _asMedalMapList(_unwrapTaskListPayload(raw) ?? raw);
+
+  final medalIds = <int>{};
+  final names = <String>{};
+  final images = <String>{};
+
+  void indexEntry(Map<String, dynamic> item) {
+    // Do not match task_id or goods_id here; different server tables can reuse low integers.
+    for (final key in const ['medal_id', 'medalId', 'badge_id', 'badgeId']) {
+      final id = _number(item[key]);
+      if (id != null && id > 0) {
+        medalIds.add(id);
+        break;
+      }
+    }
+    for (final key in const ['name', 'title', 'medal_name']) {
+      final value = item[key];
+      if (value != null) {
+        final name = value.toString().trim().toLowerCase();
+        if (name.isNotEmpty) {
+          names.add(name);
+          break;
+        }
+      }
+    }
+    for (final key in const [
+      'image',
+      'image_url',
+      'imageUrl',
+      'img',
+      'icon',
+      'icon_url',
+      'medal_image',
+    ]) {
+      final value = item[key];
+      if (value != null) {
+        final keyUrl = _normalizeMedalImageKey(value.toString());
+        if (keyUrl.isNotEmpty) {
+          images.add(keyUrl);
+          break;
+        }
+      }
+    }
+  }
+
+  void collect(Iterable<Map<String, dynamic>> entries) {
+    for (final item in entries) {
+      final children = _taskChildMaps(item);
+      if (children != null) {
+        final hasOwnIdentity = [
+              'medal_id',
+              'medalId',
+              'badge_id',
+              'badgeId',
+            ].any((key) => (_number(item[key]) ?? 0) > 0) ||
+            [
+              'image',
+              'image_url',
+              'imageUrl',
+              'img',
+              'icon',
+              'icon_url',
+              'medal_image',
+            ].any((key) =>
+                item[key] != null &&
+                _normalizeMedalImageKey(item[key].toString()).isNotEmpty);
+        if (hasOwnIdentity) indexEntry(item);
+        collect(children);
+        continue;
+      }
+      indexEntry(item);
+    }
+  }
+
+  collect(list);
+  return TaskMedalMatcher(
+    medalIds: Set<int>.unmodifiable(medalIds),
+    names: Set<String>.unmodifiable(names),
+    images: Set<String>.unmodifiable(images),
+  );
+}
+
+TaskMedalMatcher extractTaskMedalMatcher(Map<String, dynamic> centerData) =>
+    extractTaskMedalMatcherOrNull(centerData) ?? TaskMedalMatcher.empty;
+
+List<LKMedal> selectMyTabDisplayMedals(
+  List<LKMedal> medals,
+  TaskMedalMatcher taskMedals,
+) {
+  final equipped = <LKMedal>[];
+  final unequipped = <LKMedal>[];
+  for (final medal in medals) {
+    if (taskMedals.matches(medal)) continue;
+    if (medal.equipped) {
+      equipped.add(medal);
+    } else {
+      unequipped.add(medal);
+    }
+  }
+  return <LKMedal>[...equipped, ...unequipped];
+}
+
 typedef MedalPageLoader = Future<Map<String, dynamic>> Function(int page);
 
-int? _number(dynamic value) => int.tryParse('$value');
+int? _number(dynamic value) {
+  if (value is num) return value.toInt();
+  return int.tryParse('$value');
+}
 
 Map? _pageInfo(dynamic value) {
   if (value is! Map) return null;

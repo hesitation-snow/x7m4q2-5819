@@ -13,6 +13,7 @@ import '../api/lk_api.dart';
 import '../api/lk_client.dart';
 import '../api/lk_rank.dart';
 import '../api/home_channels.dart';
+import '../api/medal_catalog.dart';
 import '../api/models.dart';
 import '../api/pagination.dart';
 import '../api/store.dart';
@@ -67,6 +68,8 @@ class _HomePageState extends State<HomePage> {
   final ValueNotifier<int> _homeScrollTop = ValueNotifier<int>(0);
   final ValueNotifier<int> _shelfScrollTop = ValueNotifier<int>(0);
   final ValueNotifier<int> _dynamicScrollTop = ValueNotifier<int>(0);
+  final ValueNotifier<int> _myScrollTop = ValueNotifier<int>(0);
+  final ValueNotifier<int> _unreadMessagesCount = ValueNotifier<int>(0);
   bool _listMode = LKStore.feedListMode.value;
 
   @override
@@ -77,20 +80,32 @@ class _HomePageState extends State<HomePage> {
     _channelPager = PageController();
     // 登录/登出后刷新顶栏头像等会话相关 UI
     LKClient.sessionRev.addListener(_onSessionRev);
+    LKStore.feedListMode.addListener(_onFeedListModeChanged);
     _loadListMode();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(YomiruUpdateService.checkAtStartup(context));
     });
   }
 
+  void _onFeedListModeChanged() {
+    final next = LKStore.feedListMode.value;
+    if (mounted && next != _listMode) {
+      setState(() => _listMode = next);
+    }
+  }
+
   Future<void> _loadListMode() async {
     final v = await ReaderPrefs.feedListMode();
-    if (mounted) setState(() => _listMode = v);
+    LKStore.feedListMode.value = v;
+    if (mounted && v != _listMode) setState(() => _listMode = v);
   }
 
   @override
   void dispose() {
     LKClient.sessionRev.removeListener(_onSessionRev);
+    LKStore.feedListMode.removeListener(_onFeedListModeChanged);
+    _myScrollTop.dispose();
+    _unreadMessagesCount.dispose();
     _channelPager.dispose();
     _homeScrollTop.dispose();
     _shelfScrollTop.dispose();
@@ -145,6 +160,9 @@ class _HomePageState extends State<HomePage> {
           break;
         case 2:
           _dynamicScrollTop.value++;
+          break;
+        case 3:
+          _myScrollTop.value++;
           break;
       }
       return;
@@ -245,6 +263,7 @@ class _HomePageState extends State<HomePage> {
                 channelCode: code,
                 path: homeChannelByCode(code).path,
                 listMode: _listMode,
+                isActiveChannel: _channelCode == code,
                 scrollToTopTrigger: _homeScrollTop,
               ),
           ],
@@ -257,6 +276,7 @@ class _HomePageState extends State<HomePage> {
             channelCode: _channelCode,
             path: homeChannelByCode(_channelCode).path,
             listMode: _listMode,
+            isActiveChannel: true,
             scrollToTopTrigger: _homeScrollTop,
           ),
       ],
@@ -276,7 +296,15 @@ class _HomePageState extends State<HomePage> {
           embedded: true,
           scrollToTopTrigger: _dynamicScrollTop,
         ),
-      3 => MyTab(onOpenShelf: () => _selectTab(1)),
+      3 => MyTab(
+          onOpenShelf: () => _selectTab(1),
+          scrollToTopTrigger: _myScrollTop,
+          onUnreadCountChanged: (count) {
+            if (_unreadMessagesCount.value != count) {
+              _unreadMessagesCount.value = count;
+            }
+          },
+        ),
       _ => const SizedBox.shrink(),
     };
   }
@@ -304,9 +332,13 @@ class _HomePageState extends State<HomePage> {
       },
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle(
-          statusBarColor: pageColor,
+          statusBarColor: Colors.transparent,
           statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
           statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+          systemNavigationBarColor: Colors.transparent,
+          systemNavigationBarIconBrightness:
+              isDark ? Brightness.light : Brightness.dark,
+          systemNavigationBarContrastEnforced: false,
         ),
         child: ValueListenableBuilder<bool>(
         valueListenable: LKStore.liquidGlassBottomBarEnabled,
@@ -594,29 +626,31 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
             bottomNavigationBar: useLiquidGlass
-                ? ValueListenableBuilder<double>(
-                    valueListenable: _barFrac,
-                    builder: (context, barFrac, _) => LiquidGlassBottomBar(
+                ? ListenableBuilder(
+                    listenable: Listenable.merge([_barFrac, _unreadMessagesCount]),
+                    builder: (context, _) => LiquidGlassBottomBar(
                       selectedIndex: _tab,
                       onDestinationSelected: _selectTab,
-                      barFrac: barFrac,
-                      destinations: const [
-                        LiquidGlassDestination(
+                      barFrac: _barFrac.value,
+                      destinations: [
+                        const LiquidGlassDestination(
                             icon: Icons.home_outlined,
                             selectedIcon: Icons.home,
                             label: '首页'),
-                        LiquidGlassDestination(
+                        const LiquidGlassDestination(
                             icon: Icons.bookmark_border_rounded,
                             selectedIcon: Icons.bookmark_rounded,
                             label: '书架'),
-                        LiquidGlassDestination(
+                        const LiquidGlassDestination(
                             icon: Icons.dynamic_feed_outlined,
                             selectedIcon: Icons.dynamic_feed,
                             label: '动态'),
                         LiquidGlassDestination(
-                            icon: Icons.person_outline,
-                            selectedIcon: Icons.person,
-                            label: '我的'),
+                          icon: Icons.person_outline,
+                          selectedIcon: Icons.person,
+                          label: '我的',
+                          showBadge: _unreadMessagesCount.value > 0,
+                        ),
                       ],
                     ),
                   )
@@ -636,28 +670,40 @@ class _HomePageState extends State<HomePage> {
                     ),
                     child: SingleChildScrollView(
                       physics: const NeverScrollableScrollPhysics(),
-                      child: NavigationBar(
-                        animationDuration: AppMotion.duration(context, 500),
-                        selectedIndex: _tab,
-                        onDestinationSelected: _selectTab,
-                        destinations: const [
-                          NavigationDestination(
-                              icon: Icon(Icons.home_outlined),
-                              selectedIcon: Icon(Icons.home),
-                              label: '首页'),
-                          NavigationDestination(
-                              icon: Icon(Icons.bookmark_border_rounded),
-                              selectedIcon: Icon(Icons.bookmark_rounded),
-                              label: '书架'),
-                          NavigationDestination(
-                              icon: Icon(Icons.dynamic_feed_outlined),
-                              selectedIcon: Icon(Icons.dynamic_feed),
-                              label: '动态'),
-                          NavigationDestination(
-                              icon: Icon(Icons.person_outline),
-                              selectedIcon: Icon(Icons.person),
-                              label: '我的'),
-                        ],
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: _unreadMessagesCount,
+                        builder: (context, unreadCount, _) => NavigationBar(
+                          animationDuration: AppMotion.duration(context, 500),
+                          selectedIndex: _tab,
+                          onDestinationSelected: _selectTab,
+                          destinations: [
+                            const NavigationDestination(
+                                icon: Icon(Icons.home_outlined),
+                                selectedIcon: Icon(Icons.home),
+                                label: '首页'),
+                            const NavigationDestination(
+                                icon: Icon(Icons.bookmark_border_rounded),
+                                selectedIcon: Icon(Icons.bookmark_rounded),
+                                label: '书架'),
+                            const NavigationDestination(
+                                icon: Icon(Icons.dynamic_feed_outlined),
+                                selectedIcon: Icon(Icons.dynamic_feed),
+                                label: '动态'),
+                            NavigationDestination(
+                              icon: Badge(
+                                isLabelVisible: unreadCount > 0,
+                                smallSize: 7,
+                                child: const Icon(Icons.person_outline),
+                              ),
+                              selectedIcon: Badge(
+                                isLabelVisible: unreadCount > 0,
+                                smallSize: 7,
+                                child: const Icon(Icons.person),
+                              ),
+                              label: '我的',
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -675,12 +721,14 @@ class FeedTab extends StatefulWidget {
   final String channelCode;
   final String path;
   final bool listMode;
+  final bool isActiveChannel;
   final ValueListenable<int>? scrollToTopTrigger;
   const FeedTab(
       {super.key,
       required this.channelCode,
       required this.path,
       required this.listMode,
+      this.isActiveChannel = true,
       this.scrollToTopTrigger});
 
   @override
@@ -746,7 +794,10 @@ class _FeedTabState extends State<FeedTab>
     }
   }
 
-  bool get _mountedAndCurrentTab => mounted && (TickerMode.valuesOf(context).enabled);
+  bool get _mountedAndCurrentTab =>
+      mounted &&
+      widget.isActiveChannel &&
+      (TickerMode.valuesOf(context).enabled);
 
   @override
   void dispose() {
@@ -1289,46 +1340,49 @@ class _FeedTabState extends State<FeedTab>
       );
     }
 
-    final listView = CustomScrollView(
-      controller: _listScrollController,
-      scrollCacheExtent: const ScrollCacheExtent.viewport(1.0),
-      physics: const AlwaysScrollableScrollPhysics(),
-      slivers: [
-        if (showRankSelector) SliverToBoxAdapter(child: _rankSelector()),
-        if (showRecommend)
-          SliverToBoxAdapter(
-            child: _HomeRecommendCard(books: visibleRecommend),
-          ),
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(
-              10, 1, 10, 12 + MediaQuery.paddingOf(context).bottom),
-          sliver: SliverList(
-            delegate: SliverChildBuilderDelegate(
-              (_, i) {
-                if (i >= visibleItems.length) {
-                  return _loadMoreFooter();
-                }
-                final book = visibleItems[i];
-                return BookCard(
-                  key: ValueKey(book.bookId),
-                  book: book,
-                  rank: _rankOf(i),
-                  onLongPress: () => showHomeBookActions(context, book),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => BookDetailPage(bookId: book.bookId)),
-                  ),
-                );
-              },
-              childCount: visibleItems.length + (_hasMore ? 1 : 0),
+    final extraBottom = ListeningNow.instance.active ? 76.0 : 0.0;
+    Widget buildFeedScrollView() {
+      if (_listMode) {
+        return CustomScrollView(
+          controller: _listScrollController,
+          scrollCacheExtent: const ScrollCacheExtent.viewport(1.0),
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            if (showRankSelector) SliverToBoxAdapter(child: _rankSelector()),
+            if (showRecommend)
+              SliverToBoxAdapter(
+                child: _HomeRecommendCard(books: visibleRecommend),
+              ),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(10, 1, 10,
+                  12 + extraBottom + MediaQuery.paddingOf(context).bottom),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (_, i) {
+                    if (i >= visibleItems.length) {
+                      return _loadMoreFooter();
+                    }
+                    final book = visibleItems[i];
+                    return BookCard(
+                      key: ValueKey(book.bookId),
+                      book: book,
+                      rank: _rankOf(i),
+                      onLongPress: () => showHomeBookActions(context, book),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => BookDetailPage(bookId: book.bookId)),
+                      ),
+                    );
+                  },
+                  childCount: visibleItems.length + (_hasMore ? 1 : 0),
+                ),
+              ),
             ),
-          ),
-        ),
-      ],
-    );
-
-    final gridView = CustomScrollView(
+          ],
+        );
+      }
+      return CustomScrollView(
         controller: _gridScrollController,
         scrollCacheExtent: const ScrollCacheExtent.viewport(1.0),
         physics: const AlwaysScrollableScrollPhysics(),
@@ -1338,8 +1392,8 @@ class _FeedTabState extends State<FeedTab>
             SliverToBoxAdapter(
                 child: _HomeRecommendCard(books: visibleRecommend)),
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(
-                12, 6, 12, 12 + MediaQuery.paddingOf(context).bottom),
+            padding: EdgeInsets.fromLTRB(12, 6, 12,
+                12 + extraBottom + MediaQuery.paddingOf(context).bottom),
             sliver: SliverGrid(
               gridDelegate: bookGridDelegate(context),
               delegate: SliverChildBuilderDelegate(
@@ -1366,13 +1420,14 @@ class _FeedTabState extends State<FeedTab>
             ),
           ),
         ],
-    );
+      );
+    }
 
     return MotionRefreshIndicator(
       onRefresh: _refresh,
       child: Stack(
         children: [
-          _listMode ? listView : gridView,
+          buildFeedScrollView(),
           if (_refreshing)
             const Positioned(
               top: 0,
@@ -1985,11 +2040,35 @@ class _CloudHistoryTabState extends State<CloudHistoryTab> {
         _items.removeWhere((h) => h.bookId == bookId);
         _mutationRevision++;
       });
-      showLkSnackBar(
-        context,
-        '已删除《${item.title}》的阅读记录',
-        tone: LkNoticeTone.success,
-      );
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          buildLkSnackBar(
+            context,
+            '已删除《${item.title}》的阅读记录',
+            tone: LkNoticeTone.success,
+            action: item is LKHistoryItem && item.chapterId > 0
+                ? SnackBarAction(
+                    label: '撤销',
+                    onPressed: () {
+                      unawaited(() async {
+                        try {
+                          await LKApi.saveHistory(
+                            item.bookId,
+                            item.volumeId,
+                            item.chapterId,
+                            item.progressPercent,
+                          );
+                          if (mounted && isCurrent()) {
+                            await _load();
+                          }
+                        } catch (_) {}
+                      }());
+                    },
+                  )
+                : null,
+          ),
+        );
     } catch (e) {
       if (!mounted || !isCurrent()) return;
       setState(() {
@@ -2005,7 +2084,7 @@ class _CloudHistoryTabState extends State<CloudHistoryTab> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    if (_error == '未登录') {
+    if (!LKClient.shared.session.isLoggedIn || _error == '未登录') {
       return Center(
         child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
           Text('登录后可同步网页端阅读记录',
@@ -2242,17 +2321,26 @@ class _CloudHistoryTabState extends State<CloudHistoryTab> {
 
 class MyTab extends StatefulWidget {
   final VoidCallback? onOpenShelf;
+  final ValueListenable<int>? scrollToTopTrigger;
+  final ValueChanged<int>? onUnreadCountChanged;
 
-  const MyTab({super.key, this.onOpenShelf});
+  const MyTab({
+    super.key,
+    this.onOpenShelf,
+    this.scrollToTopTrigger,
+    this.onUnreadCountChanged,
+  });
 
   @override
   State<MyTab> createState() => _MyTabState();
 }
 
 class _MyTabState extends State<MyTab> {
+  final ScrollController _scroll = ScrollController();
   int _loadedUid = 0;
   LKMyProfile? _profile;
   List<LKMedal> _medals = const [];
+  TaskMedalMatcher _taskMedalMatcher = TaskMedalMatcher.empty;
   bool _profileLoading = false;
   String? _profileError;
   int _profileRequest = 0;
@@ -2265,7 +2353,22 @@ class _MyTabState extends State<MyTab> {
     LKClient.sessionRev.addListener(_onRev);
     LKClient.profileRefreshRev.addListener(_onRev);
     LKClient.followChanged.addListener(_onFollowChanged);
+    widget.scrollToTopTrigger?.addListener(_scrollToTop);
     _reloadProfile();
+  }
+
+  void _scrollToTop() {
+    if (!mounted || !_scroll.hasClients || _scroll.offset <= 0) return;
+    unawaited(AppMotion.scrollTo(context, _scroll, 0));
+  }
+
+  @override
+  void didUpdateWidget(MyTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scrollToTopTrigger != widget.scrollToTopTrigger) {
+      oldWidget.scrollToTopTrigger?.removeListener(_scrollToTop);
+      widget.scrollToTopTrigger?.addListener(_scrollToTop);
+    }
   }
 
   @override
@@ -2273,6 +2376,8 @@ class _MyTabState extends State<MyTab> {
     LKClient.sessionRev.removeListener(_onRev);
     LKClient.profileRefreshRev.removeListener(_onRev);
     LKClient.followChanged.removeListener(_onFollowChanged);
+    widget.scrollToTopTrigger?.removeListener(_scrollToTop);
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -2293,10 +2398,12 @@ class _MyTabState extends State<MyTab> {
     final request = ++_profileRequest;
     if (!session.isLoggedIn) {
       _loadedUid = 0;
+      widget.onUnreadCountChanged?.call(0);
       if (mounted) {
         setState(() {
           _profile = null;
           _medals = const [];
+          _taskMedalMatcher = TaskMedalMatcher.empty;
           _profileLoading = false;
           _profileError = null;
           _messageSummary = const LKMessageSummary();
@@ -2311,6 +2418,7 @@ class _MyTabState extends State<MyTab> {
         if (switchedAccount) {
           _profile = null;
           _medals = const [];
+          _taskMedalMatcher = TaskMedalMatcher.empty;
           _messageSummary = const LKMessageSummary();
         }
         _profileLoading = true;
@@ -2322,6 +2430,7 @@ class _MyTabState extends State<MyTab> {
       if (switchedAccount) {
         _profile = null;
         _medals = const [];
+        _taskMedalMatcher = TaskMedalMatcher.empty;
         _messageSummary = const LKMessageSummary();
       }
     }
@@ -2331,19 +2440,42 @@ class _MyTabState extends State<MyTab> {
     final profileFuture = LKApi.myProfile();
     unawaited(profileFuture.catchError((Object _) => LKMyProfile()));
     final medalsFuture = _loadMedalsSafely();
+    final taskMedalsFuture = _loadTaskMedalsSafely();
+    unawaited(taskMedalsFuture.then((loadedTaskMedals) {
+      if (!mounted || request != _profileRequest || loadedTaskMedals == null) {
+        return;
+      }
+      final merged = _taskMedalMatcher.isEmpty
+          ? loadedTaskMedals
+          : _taskMedalMatcher.merge(loadedTaskMedals);
+      setState(() => _taskMedalMatcher = merged);
+      unawaited(LKStore.cacheTaskMedalMatcher(
+        session.uid,
+        merged,
+        isCurrent: () => mounted && request == _profileRequest,
+      ));
+    }));
     final cached = await Future.wait<Object?>([
       LKStore.cachedMyProfile(session.uid),
       LKStore.cachedMedals(session.uid),
+      LKStore.cachedTaskMedalMatcher(session.uid),
     ]);
     final cachedProfile = cached[0] as LKMyProfile?;
     final cachedMedals = cached[1] as List<LKMedal>?;
+    final cachedTaskMedals = cached[2] as TaskMedalMatcher?;
     if (!mounted || request != _profileRequest) return;
     if (cachedProfile != null ||
-        (_medals.isEmpty && cachedMedals != null && cachedMedals.isNotEmpty)) {
+        (_medals.isEmpty && cachedMedals != null && cachedMedals.isNotEmpty) ||
+        cachedTaskMedals != null) {
       setState(() {
         if (cachedProfile != null) _profile = cachedProfile;
         if (_medals.isEmpty) {
           _medals = cachedMedals ?? cachedProfile?.medals ?? const [];
+        }
+        if (cachedTaskMedals != null) {
+          _taskMedalMatcher = _taskMedalMatcher.isEmpty
+              ? cachedTaskMedals
+              : _taskMedalMatcher.merge(cachedTaskMedals);
         }
         _profileError = null;
       });
@@ -2420,11 +2552,21 @@ class _MyTabState extends State<MyTab> {
     }
   }
 
+  Future<TaskMedalMatcher?> _loadTaskMedalsSafely() async {
+    try {
+      final data = await LKApi.medalCenterFirstPage();
+      return extractTaskMedalMatcherOrNull(data);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _reloadMessageSummary(int request) async {
     try {
       final summary = await LKApi.messageUnread();
       if (!mounted || request != _profileRequest) return;
       setState(() => _messageSummary = summary);
+      widget.onUnreadCountChanged?.call(summary.unreadCount);
     } catch (_) {
       // 消息汇总失败不影响“我的”页面和消息中心入口。
     }
@@ -2440,12 +2582,19 @@ class _MyTabState extends State<MyTab> {
     final nickname =
         profile?.nickname.isNotEmpty == true ? profile!.nickname : s.nickname;
     final profileUid = profile != null && profile.uid > 0 ? profile.uid : s.uid;
+    final displayMedals = selectMyTabDisplayMedals(_medals, _taskMedalMatcher);
     return MotionRefreshIndicator(
       onRefresh: () => _reloadProfile(waitForMessages: true),
       child: ListView(
+        controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
-            16, 16, 16, 16 + MediaQuery.paddingOf(context).bottom),
+            16,
+            16,
+            16,
+            16 +
+                (ListeningNow.instance.active ? 76.0 : 0.0) +
+                MediaQuery.paddingOf(context).bottom),
         children: [
           // 用户主页资料卡:用户信息、统计入口和勋章统一放在同一张卡片内。
           Card(
@@ -2508,9 +2657,9 @@ class _MyTabState extends State<MyTab> {
                           Icon(Icons.chevron_right_rounded,
                               color: scheme.onSurfaceVariant),
                         ]),
-                        if (s.isLoggedIn && _medals.isNotEmpty) ...[
+                        if (s.isLoggedIn && displayMedals.isNotEmpty) ...[
                           const SizedBox(height: 16),
-                          _headerMedalStrip(_medals),
+                          _headerMedalStrip(displayMedals),
                         ],
                       ],
                     ),
@@ -2556,13 +2705,17 @@ class _MyTabState extends State<MyTab> {
                   }
                 }, badgeCount: _messageSummary.unreadCount),
                 _row(
-                    context,
-                    Icons.military_tech_outlined,
-                    '勋章中心',
-                    () => Navigator.push(
+                  context,
+                  Icons.military_tech_outlined,
+                  '勋章中心',
+                  () async {
+                    await Navigator.push(
                         context,
                         MaterialPageRoute(
-                            builder: (_) => const MedalCenterPage()))),
+                            builder: (_) => const MedalCenterPage()));
+                    if (mounted) unawaited(_reloadProfile());
+                  },
+                ),
               ],
               _row(
                   context,
@@ -2889,24 +3042,43 @@ class _MyTabState extends State<MyTab> {
   }
 
   Widget _headerMedalStrip(List<LKMedal> medals) {
+    final scheme = Theme.of(context).colorScheme;
     return Align(
       alignment: Alignment.centerLeft,
       child: Wrap(
         spacing: 8,
         runSpacing: 6,
-        children: medals.take(5).map((medal) {
+        children: medals.map((medal) {
+          final imageUrl = normalizeMedalImageUrl(medal.image);
+          final imageProvider = YomiruMedalCache.providerOrNull(imageUrl);
+          final avatar = CircleAvatar(
+            radius: 16,
+            backgroundColor: scheme.surfaceContainerHighest,
+            backgroundImage: imageProvider,
+            child: imageProvider == null
+                ? const Icon(Icons.military_tech, size: 18)
+                : null,
+          );
           return Tooltip(
             message: medal.name,
-            child: GestureDetector(
-              onTap: () => _showMedalName(medal.name),
-              child: CircleAvatar(
-                radius: 16,
-                backgroundColor:
-                    Theme.of(context).colorScheme.surfaceContainerHighest,
-                backgroundImage: YomiruMedalCache.providerOrNull(medal.image),
-                child: YomiruMedalCache.providerOrNull(medal.image) == null
-                    ? const Icon(Icons.military_tech, size: 18)
-                    : null,
+            child: Semantics(
+              button: true,
+              label: medal.name.isEmpty ? '勋章' : medal.name,
+              child: GestureDetector(
+                onTap: () => _showMedalName(medal.name),
+                child: medal.equipped
+                    ? Container(
+                        padding: const EdgeInsets.all(1.5),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: scheme.primary.withValues(alpha: 0.72),
+                            width: 1.5,
+                          ),
+                        ),
+                        child: avatar,
+                      )
+                    : avatar,
               ),
             ),
           );

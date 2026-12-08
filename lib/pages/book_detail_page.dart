@@ -213,16 +213,28 @@ class _BookDetailPageState extends State<BookDetailPage> {
     );
   }
 
+  bool _synopsisExpanded = false;
+  bool _showTitleInAppBar = false;
+
+  void _onBraveBookRevisionChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
     LKClient.sessionRev.addListener(_onPublisherSessionChanged);
     LKClient.followChanged.addListener(_onFollowChanged);
+    LKStore.braveBookRevision.addListener(_onBraveBookRevisionChanged);
     _scroll.addListener(() {
       final position = _scroll.position;
       final o = _scroll.offset
           .clamp(position.minScrollExtent, position.maxScrollExtent)
           .toDouble();
+      final showTitle = o > 140;
+      if (showTitle != _showTitleInAppBar && mounted) {
+        setState(() => _showTitleInAppBar = showTitle);
+      }
       final delta = o - _lastOffset;
       _lastOffset = o;
       if (o < 80) {
@@ -250,12 +262,69 @@ class _BookDetailPageState extends State<BookDetailPage> {
   void dispose() {
     LKClient.sessionRev.removeListener(_onPublisherSessionChanged);
     LKClient.followChanged.removeListener(_onFollowChanged);
+    LKStore.braveBookRevision.removeListener(_onBraveBookRevisionChanged);
     _scroll.dispose();
     super.dispose();
   }
 
+  Future<void> _seedFromCache(int request) async {
+    try {
+      final results = await Future.wait<Object?>([
+        LKApi.cachedReaderBootstrap(widget.bookId),
+        LKApi.cachedBookDetail(widget.bookId),
+        LKApi.cachedVolumes(widget.bookId, 1, pageSize: 50),
+        !LKClient.shared.session.isLoggedIn
+            ? LKStore.isLocalShelf(widget.bookId)
+            : Future<bool>.value(false),
+      ]);
+      if (!mounted || request != _bookRequestSerial) return;
+      final cachedBoot = results[0] as LKReaderBootstrap?;
+      final cachedDetail = results[1] as LKBook?;
+      final cachedVolumes = results[2] as List<LKVolume>?;
+      final localShelf = results[3] as bool;
+      if (cachedBoot == null &&
+          cachedDetail == null &&
+          (cachedVolumes == null || cachedVolumes.isEmpty)) {
+        return;
+      }
+      setState(() {
+        if (_book == null) {
+          final seed = cachedBoot?.book ?? cachedDetail;
+          if (seed != null) {
+            _book = seed.bookId > 0
+                ? seed
+                : LKBook.fromJson(
+                    {...seed.toJson(), 'book_id': widget.bookId});
+            _bindPublisher(_book!);
+          }
+        }
+        if (cachedBoot != null) {
+          _inShelf = cachedBoot.inShelf || localShelf;
+          _hasHistory = cachedBoot.hasHistory && cachedBoot.readChapterId > 0;
+          _readVolumeId = cachedBoot.readVolumeId;
+          _readChapterId = cachedBoot.readChapterId;
+          _readChapterTitle = cachedBoot.readChapterTitle;
+        } else if (localShelf) {
+          _inShelf = true;
+        }
+        if (_volumes.isEmpty && cachedVolumes != null && cachedVolumes.isNotEmpty) {
+          _volumes = cachedVolumes;
+          _volumesPage = 1;
+          final expectedTotal = _book?.volumeCount ?? 0;
+          _volumesHasMore = cachedVolumes.length >= 50 &&
+              (expectedTotal <= 0 || cachedVolumes.length < expectedTotal);
+        }
+        _error = null;
+      });
+    } catch (_) {}
+  }
+
   Future<void> _load({bool forceRefresh = false}) async {
     final request = ++_bookRequestSerial;
+    if (!forceRefresh) {
+      await _seedFromCache(request);
+      if (!mounted || request != _bookRequestSerial) return;
+    }
     if (mounted) {
       setState(() {
         _error = null;
@@ -300,7 +369,11 @@ class _BookDetailPageState extends State<BookDetailPage> {
       {required int request, bool forceRefresh = false}) async {
     Future<(LKReaderBootstrap?, Object?)> bootstrapSafely() async {
       try {
-        return (await LKApi.readerBootstrap(widget.bookId), null);
+        return (
+          await LKApi.readerBootstrap(widget.bookId,
+              forceRefresh: forceRefresh),
+          null
+        );
       } catch (e) {
         return (null, e);
       }
@@ -576,8 +649,9 @@ class _BookDetailPageState extends State<BookDetailPage> {
       } catch (_) {}
       return;
     }
-    if (await LKStore.isLocalShelf(widget.bookId) && current()) {
-      setState(() => _inShelf = true);
+    final inLocalShelf = await LKStore.isLocalShelf(widget.bookId);
+    if (current()) {
+      setState(() => _inShelf = inLocalShelf);
     }
   }
 
@@ -971,9 +1045,18 @@ class _BookDetailPageState extends State<BookDetailPage> {
         ),
         if (book.authorName.trim().isNotEmpty) ...[
           const SizedBox(height: 6),
-          Text('作者: ${book.authorName}',
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: scheme.onSurfaceVariant)),
+          InkWell(
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => SearchPage(initialTag: book.authorName.trim()),
+              ),
+            ),
+            child: Text(
+              '作者: ${book.authorName}',
+              style: theme.textTheme.bodyMedium?.copyWith(color: scheme.primary),
+            ),
+          ),
         ],
         const SizedBox(height: 6),
         Text(
@@ -989,7 +1072,8 @@ class _BookDetailPageState extends State<BookDetailPage> {
             _miniBadge(scheme, book.isCompleted ? '完结' : '连载'),
             if (book.tags.any((tag) => tag.trim() == '原创'))
               _miniBadge(scheme, '原创'),
-            if (book.isBrave) _braveAccessBadge(context),
+            if (book.isBrave || LKStore.isBraveBook(book.bookId))
+              _braveAccessBadge(context),
           ],
         ),
       ],
@@ -1072,7 +1156,13 @@ class _BookDetailPageState extends State<BookDetailPage> {
                         backgroundColor: scheme.surface,
                         foregroundColor: scheme.onSurface,
                         expandedHeight: 8,
-                        title: const Text('书籍详情'),
+                        title: Text(
+                          _showTitleInAppBar && b.title.isNotEmpty
+                              ? b.title
+                              : '书籍详情',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                         actions: [
                           ValueListenableBuilder<bool>(
                             valueListenable: LKStore.epubDownloadEnabled,
@@ -1195,18 +1285,51 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                   ),
                                 ),
                               ]),
-                              const SizedBox(height: 18),
-                              Text('简介',
-                                  style:
-                                      Theme.of(context).textTheme.titleMedium),
-                              const SizedBox(height: 6),
-                              Text(b.summary,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .bodyMedium
-                                      ?.copyWith(
-                                          height: 1.65,
-                                          color: scheme.onSurfaceVariant)),
+                              if (b.summary.trim().isNotEmpty) ...[
+                                const SizedBox(height: 18),
+                                Row(
+                                  children: [
+                                    Text('简介',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleMedium),
+                                    const Spacer(),
+                                    if (b.summary.trim().length > 100 ||
+                                        '\n'.allMatches(b.summary).length >= 3)
+                                      TextButton(
+                                        onPressed: () => setState(() =>
+                                            _synopsisExpanded =
+                                                !_synopsisExpanded),
+                                        style: TextButton.styleFrom(
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                        child: Text(
+                                            _synopsisExpanded ? '收起' : '展开'),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                GestureDetector(
+                                  onTap: (b.summary.trim().length > 100 ||
+                                          '\n'.allMatches(b.summary).length >= 3)
+                                      ? () => setState(() =>
+                                          _synopsisExpanded = !_synopsisExpanded)
+                                      : null,
+                                  child: Text(
+                                    b.summary.trim(),
+                                    maxLines: _synopsisExpanded ? null : 4,
+                                    overflow: _synopsisExpanded
+                                        ? TextOverflow.visible
+                                        : TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(
+                                            height: 1.65,
+                                            color: scheme.onSurfaceVariant),
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: 18),
                               Row(children: [
                                 Text('目录',
@@ -1778,6 +1901,7 @@ class _ChaptersPageState extends State<ChaptersPage> {
   int _total = 0;
   late int _volumeId;
   late String _volumeTitle;
+  late int _currentChapterId;
   int _loadedLogicalPages = 0;
   int _requestSerial = 0;
 
@@ -1786,6 +1910,7 @@ class _ChaptersPageState extends State<ChaptersPage> {
     super.initState();
     _volumeId = widget.volumeId;
     _volumeTitle = widget.volumeTitle;
+    _currentChapterId = widget.currentChapterId;
     _total = widget.totalChapterCount;
     _scroll.addListener(_handleScroll);
     _loadPage(reset: true);
@@ -1863,7 +1988,7 @@ class _ChaptersPageState extends State<ChaptersPage> {
       );
 
   Future<void> _jumpToCurrentChapter() async {
-    final targetId = widget.currentChapterId;
+    final targetId = _currentChapterId;
     final serial = _requestSerial;
     if (targetId <= 0 || _locatingCurrent) return;
     setState(() => _locatingCurrent = true);
@@ -2059,7 +2184,7 @@ class _ChaptersPageState extends State<ChaptersPage> {
           ],
         ),
         actions: [
-          if (widget.currentChapterId > 0)
+          if (_currentChapterId > 0)
             IconButton(
               tooltip: '定位当前章节',
               onPressed: _locatingCurrent ? null : _jumpToCurrentChapter,
@@ -2130,14 +2255,14 @@ class _ChaptersPageState extends State<ChaptersPage> {
                         itemBuilder: (_, i) {
                           if (i == _chapters.length) return _footer();
                       final c = _chapters[i];
-                      final isCurrent = c.chapterId == widget.currentChapterId;
+                      final isCurrent = c.chapterId == _currentChapterId;
                       return Column(
                         key: isCurrent
                             ? _currentChapterKey
                             : ValueKey('chapter-${c.chapterId}'),
                         children: [
                           ListTile(
-                            selected: c.chapterId == widget.currentChapterId,
+                            selected: isCurrent,
                             selectedTileColor: Theme.of(context)
                                 .colorScheme
                                 .primary
@@ -2157,18 +2282,23 @@ class _ChaptersPageState extends State<ChaptersPage> {
                             trailing: c.locked && !c.unlocked
                                 ? const Icon(Icons.lock_outline, size: 18)
                                 : null,
-                            onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) => ReaderPage(
-                                        bookId: widget.bookId,
-                                        bookTitle: widget.bookTitle,
-                                        bookCoverUrl: widget.bookCoverUrl,
-                                        chapterId: c.chapterId,
-                                        chapterTitle: c.title,
-                                        volumeId: _volumeId,
-                                      )),
-                            ),
+                            onTap: () async {
+                              await Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                    builder: (_) => ReaderPage(
+                                          bookId: widget.bookId,
+                                          bookTitle: widget.bookTitle,
+                                          bookCoverUrl: widget.bookCoverUrl,
+                                          chapterId: c.chapterId,
+                                          chapterTitle: c.title,
+                                          volumeId: _volumeId,
+                                        )),
+                              );
+                              if (mounted && c.chapterId > 0) {
+                                setState(() => _currentChapterId = c.chapterId);
+                              }
+                            },
                           ),
                           const LkFadedDivider(),
                         ],

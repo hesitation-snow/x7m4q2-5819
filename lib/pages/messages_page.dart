@@ -8,7 +8,9 @@ import 'package:url_launcher/url_launcher.dart';
 import '../api/lk_api.dart';
 import '../api/models.dart';
 import '../services/avatar_cache.dart';
+import '../services/emoji_catalog.dart';
 import '../widgets/common.dart';
+import '../widgets/emoji_text.dart';
 import '../widgets/scrollable_status.dart';
 import 'book_detail_page.dart';
 import 'dm_chat_page.dart';
@@ -480,7 +482,7 @@ class _MessagesPageState extends State<_MessagesPageBody>
                     (type == 'dm'
                         ? _summary.dmCount == 0 &&
                             !_conversations.any((c) => c.unread > 0)
-                        : _summary.countFor(type) == 0)
+                        : (_summary.unreadCount - _summary.dmCount) <= 0)
                 ? null
                 : () => type == 'dm'
                     ? _markAllDmsRead()
@@ -503,6 +505,9 @@ class _MessagesPageState extends State<_MessagesPageBody>
       ),
       body: TabBarView(
         controller: _tabs,
+        physics: AppMotion.isDisabled(context)
+            ? const NeverScrollableScrollPhysics()
+            : null,
         children: [
           for (final category in _messageCategories)
             KeyedSubtree(
@@ -991,7 +996,10 @@ class _MessagesPageState extends State<_MessagesPageBody>
                     ],
                     if (item.content.isNotEmpty) ...[
                       const SizedBox(height: 6),
-                      Text(item.content),
+                      LkEmojiText(
+                        text: item.content,
+                        emojiUrls: YomiruEmojiCatalog.urls,
+                      ),
                     ],
                     if (item.quoteText.isNotEmpty) ...[
                       const SizedBox(height: 7),
@@ -1003,8 +1011,9 @@ class _MessagesPageState extends State<_MessagesPageBody>
                           color: scheme.surfaceContainerHighest,
                           borderRadius: BorderRadius.circular(8),
                         ),
-                        child: Text(
-                          item.quoteText,
+                        child: LkEmojiText(
+                          text: item.quoteText,
+                          emojiUrls: YomiruEmojiCatalog.urls,
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(

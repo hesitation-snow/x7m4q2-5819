@@ -206,9 +206,8 @@ abstract final class AppTheme {
         ),
       ),
       tooltipTheme: const TooltipThemeData(
-        waitDuration: Duration(seconds: 2),
-        showDuration: Duration(milliseconds: 1500),
-        triggerMode: TooltipTriggerMode.manual,
+        waitDuration: Duration(milliseconds: 600),
+        showDuration: Duration(milliseconds: 1800),
       ),
       chipTheme: base.chipTheme.copyWith(
         side: BorderSide.none,

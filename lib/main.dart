@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'api/lk_client.dart';
 import 'api/store.dart';
@@ -9,6 +12,7 @@ import 'pages/home_page.dart';
 import 'pages/login_page.dart';
 import 'services/app_motion.dart';
 import 'services/app_theme.dart';
+import 'services/crash_log_service.dart';
 import 'services/reader_volume_keys.dart';
 import 'services/reader_audio_bootstrap.dart';
 import 'widgets/common.dart';
@@ -33,8 +37,43 @@ void _showSessionExpiredNotice() {
   });
 }
 
+void installGlobalErrorHandlers() {
+  final defaultOnError = FlutterError.onError;
+  FlutterError.onError = (details) {
+    CrashLogService.instance.recordFlutterError(details);
+    defaultOnError?.call(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    CrashLogService.instance.recordPlatformError(error, stack);
+    if (kDebugMode) {
+      debugPrint('Uncaught platform error: $error\n$stack');
+    }
+    return true;
+  };
+  if (!kDebugMode) {
+    ErrorWidget.builder = (details) => const Material(
+          color: Colors.transparent,
+          child: Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.error_outline_rounded, size: 40),
+                  SizedBox(height: 12),
+                  Text('页面渲染出现异常，可前往设置拷贝诊断日志反馈'),
+                ],
+              ),
+            ),
+          ),
+        );
+  }
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  installGlobalErrorHandlers();
+  unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
   await LKStore.load();
   LKClient.sessionExpiredHandler = LKStore.clear;
   LKClient.sessionExpiredRev.addListener(_showSessionExpiredNotice);
@@ -76,6 +115,13 @@ class LKApp extends StatelessWidget {
         scaffoldMessengerKey: _rootScaffoldMessengerKey,
         title: 'Yomiru',
         debugShowCheckedModeBanner: false,
+        locale: const Locale('zh', 'CN'),
+        supportedLocales: const [
+          Locale('zh', 'CN'),
+          Locale('zh', 'TW'),
+          Locale('en', 'US'),
+        ],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         navigatorObservers: [readerRouteObserver],
         themeAnimationDuration:
             AppMotion.disabled ? Duration.zero : kThemeAnimationDuration,
@@ -116,6 +162,12 @@ class _SystemUIBridgeState extends State<_SystemUIBridge>
     DeviceOrientation.landscapeLeft,
     DeviceOrientation.landscapeRight,
   ];
+  static const _largeScreenIosOrientations = <DeviceOrientation>[
+    DeviceOrientation.portraitUp,
+    DeviceOrientation.portraitDown,
+    DeviceOrientation.landscapeLeft,
+    DeviceOrientation.landscapeRight,
+  ];
   List<DeviceOrientation>? _appliedOrientations;
 
   @override
@@ -133,10 +185,15 @@ class _SystemUIBridgeState extends State<_SystemUIBridge>
   }
 
   void _updateOrientations() {
-    final orientations = (LKStore.landscapeEnabled.value ||
-            MediaQuery.sizeOf(context).shortestSide >= 600)
-        ? _largeScreenOrientations
-        : _phoneOrientations;
+    final shortestSide = MediaQuery.sizeOf(context).shortestSide;
+    final List<DeviceOrientation> orientations;
+    if (!kIsWeb && Platform.isIOS && shortestSide >= 600) {
+      orientations = _largeScreenIosOrientations;
+    } else if (LKStore.landscapeEnabled.value || shortestSide >= 600) {
+      orientations = _largeScreenOrientations;
+    } else {
+      orientations = _phoneOrientations;
+    }
     if (identical(_appliedOrientations, orientations)) return;
     _appliedOrientations = orientations;
     SystemChrome.setPreferredOrientations(orientations);
@@ -155,21 +212,22 @@ class _SystemUIBridgeState extends State<_SystemUIBridge>
     super.didChangeDependencies();
     _updateOrientations();
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = Theme.of(context).colorScheme.surface;
     SystemChrome.setSystemUIOverlayStyle(isDark
-        ? SystemUiOverlayStyle(
-            statusBarColor: surfaceColor,
+        ? const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
             statusBarIconBrightness: Brightness.light,
             statusBarBrightness: Brightness.dark,
-            systemNavigationBarColor: surfaceColor,
+            systemNavigationBarColor: Colors.transparent,
             systemNavigationBarIconBrightness: Brightness.light,
+            systemNavigationBarContrastEnforced: false,
           )
-        : SystemUiOverlayStyle(
-            statusBarColor: surfaceColor,
+        : const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
             statusBarIconBrightness: Brightness.dark,
             statusBarBrightness: Brightness.light,
-            systemNavigationBarColor: surfaceColor,
+            systemNavigationBarColor: Colors.transparent,
             systemNavigationBarIconBrightness: Brightness.dark,
+            systemNavigationBarContrastEnforced: false,
           ));
   }
 

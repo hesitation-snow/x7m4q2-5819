@@ -251,8 +251,8 @@ class ReaderTypography {
 
     // 普通联动模式：
     // 1. 垂直边距：预留顶部章节名（>= 44dp）和底部时间进度（>= 50dp）
-    const baseTop = 56.0;
-    const baseBottom = 70.0;
+    final baseTop = math.max(marginTop, 44.0);
+    final baseBottom = math.max(marginBottom, 50.0);
 
     // 2. 水平边距：自适应基线计算
     double effectiveHoriz = marginHorizontal;

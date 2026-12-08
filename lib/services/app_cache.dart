@@ -14,10 +14,7 @@ import 'epub/epub_download_service.dart';
 class YomiruAppCache {
   const YomiruAppCache._();
 
-  static Future<void> clearAll() async {
-    try {
-      EpubCatalog.reset();
-      await clearGroups({
+  static Map<String, Future<void> Function()> allGroupHandlers() => {
         '小说正文': () => ReaderContentCache.clear(throwOnError: true),
         '网络响应': () => LKClient.shared.clearResponseCache(throwOnError: true),
         '页面数据': LKStore.clearContentCaches,
@@ -26,13 +23,39 @@ class YomiruAppCache {
         '小说插画': YomiruIllustrationCache.clear,
         '听书音频缓存': () => SpeechAudioCache.clearAll(throwOnError: true),
         '书籍导出缓存': EpubDownloadService.clearAllTempFiles,
-      });
+      };
+
+  static Future<void> clearAll() async {
+    try {
+      EpubCatalog.reset();
+      await clearGroups(allGroupHandlers());
     } finally {
       // 磁盘清理后同步丢弃当前进程中已经解码的图片。
       PaintingBinding.instance.imageCache
         ..clear()
         ..clearLiveImages();
     }
+  }
+
+  static Future<Map<String, int>> groupSizes() async {
+    final entries = await Future.wait<MapEntry<String, int>>([
+      ReaderContentCache.sizeBytes().then((v) => MapEntry('小说正文', v)),
+      LKClient.shared
+          .responseCacheSizeBytes()
+          .then((v) => MapEntry('网络响应', v)),
+      LKStore.contentCacheSizeBytes().then((v) => MapEntry('页面数据', v)),
+      _cacheManagerSize(DefaultCacheManager()).then((v) => MapEntry('图片', v)),
+      Future.wait<int>([
+        _cacheManagerSize(YomiruAvatarCache.manager),
+        _cacheManagerSize(YomiruMedalCache.manager),
+      ]).then((list) => MapEntry('头像与勋章', list[0] + list[1])),
+      _cacheManagerSize(YomiruIllustrationCache.manager)
+          .then((v) => MapEntry('小说插画', v)),
+      SpeechAudioCache.sizeBytes().then((v) => MapEntry('听书音频缓存', v)),
+      EpubDownloadService.calculateTempSizeBytes()
+          .then((v) => MapEntry('书籍导出缓存', v)),
+    ]);
+    return Map<String, int>.fromEntries(entries);
   }
 
   /// Finish every group even if another fails; report only failed categories.

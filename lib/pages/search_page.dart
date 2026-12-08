@@ -15,6 +15,7 @@ import '../widgets/content_state_view.dart';
 import '../widgets/filtered_list_continuation.dart';
 import '../widgets/m3_controls.dart';
 import 'book_detail_page.dart';
+import 'home_book_actions.dart';
 
 /// 搜索页:关键词 + 分类(轻小说/原创/同人/EPUB)+ 标签(含"最近更新"更新时间筛选)+ 排序(相关/最新)
 class SearchPage extends StatefulWidget {
@@ -50,6 +51,7 @@ class _SearchPageState extends State<SearchPage> {
   int _page = 0;
   bool _hasMore = false;
   int _requestSerial = 0;
+  List<String> _history = const [];
   ({
     String query,
     String sort,
@@ -89,6 +91,8 @@ class _SearchPageState extends State<SearchPage> {
     _focus.addListener(_onFocusChanged);
     LKStore.hideBraveBooks.addListener(_onHideBraveRev);
     LKStore.braveBookRevision.addListener(_onHideBraveRev);
+    LKStore.gridColumnCount.addListener(_onHideBraveRev);
+    unawaited(_loadSearchHistory());
     _tag = widget.initialTag;
     if (_hasValidTaxonomyCache) {
       _tags = _cachedTags;
@@ -123,8 +127,28 @@ class _SearchPageState extends State<SearchPage> {
       ..dispose();
     LKStore.hideBraveBooks.removeListener(_onHideBraveRev);
     LKStore.braveBookRevision.removeListener(_onHideBraveRev);
+    LKStore.gridColumnCount.removeListener(_onHideBraveRev);
     _controller.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadSearchHistory() async {
+    final items = await LKStore.readSearchHistory();
+    if (mounted) setState(() => _history = items);
+  }
+
+  void _resetFilters() {
+    _dismissKeyboard();
+    setState(() {
+      _sort = 'relevance';
+      _tag = null;
+      _channel = null;
+    });
+    if (_controller.text.trim().isNotEmpty) {
+      unawaited(_search(0, false));
+    } else {
+      _clearResults();
+    }
   }
 
   void _onHideBraveRev() {
@@ -227,6 +251,11 @@ class _SearchPageState extends State<SearchPage> {
           );
     final request = ++_requestSerial;
     final keepingItems = !append && preserveItems && _items.isNotEmpty;
+    if (!append && criteria.query.isNotEmpty && criteria.preset.isEmpty) {
+      unawaited(LKStore.addSearchHistory(criteria.query).then((updated) {
+        if (mounted) setState(() => _history = updated);
+      }));
+    }
     setState(() {
       if (!append) {
         _submitted = criteria;
@@ -485,6 +514,20 @@ class _SearchPageState extends State<SearchPage> {
                           _segBtn('相关', 'relevance'),
                           const SizedBox(width: 8),
                           _segBtn('最新', 'new'),
+                          if (_sort != 'relevance' ||
+                              _tag != null ||
+                              _channel != null) ...[
+                            const Spacer(),
+                            TextButton.icon(
+                              onPressed: _resetFilters,
+                              icon: const Icon(Icons.filter_alt_off_outlined,
+                                  size: 16),
+                              label: const Text('重置筛选'),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -575,13 +618,65 @@ class _SearchPageState extends State<SearchPage> {
       ];
     }
     if (_items.isEmpty) {
-      return [
-        _messageSliver(
-          _controller.text.isEmpty && _tag == null && _channel == null
-              ? '输入关键词,或选择标签 / 分类 / 更新时间'
-              : '没有找到相关作品',
-        ),
-      ];
+      if (_submitted == null && _tag == null && _channel == null) {
+        return [
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: SingleChildScrollView(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const ContentStateView(
+                      message: '输入关键词,或选择标签 / 分类 / 更新时间',
+                      icon: Icons.search_rounded,
+                    ),
+                    if (_history.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '最近搜索',
+                            style: Theme.of(context).textTheme.labelMedium,
+                          ),
+                          const SizedBox(width: 8),
+                          TextButton(
+                            onPressed: () {
+                              unawaited(LKStore.clearSearchHistory());
+                              setState(() => _history = const []);
+                            },
+                            child: const Text('清空'),
+                          ),
+                        ],
+                      ),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          for (final item in _history)
+                            ActionChip(
+                              label: Text(item),
+                              onPressed: () {
+                                _controller.text = item;
+                                _dismissKeyboard();
+                                unawaited(_search(0, false));
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ];
+      }
+      return [_messageSliver('没有找到相关作品')];
     }
     final hideBrave = LKStore.hideBraveBooks.value;
     final visibleItems =
@@ -618,6 +713,7 @@ class _SearchPageState extends State<SearchPage> {
               return BookGridCard(
                 key: ValueKey(b.bookId),
                 book: b,
+                onLongPress: () => showHomeBookActions(context, b),
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute(

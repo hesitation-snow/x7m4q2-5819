@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:file/file.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -14,7 +15,8 @@ class IllustrationCacheManager extends CacheManager {
 
   final BackgroundWorkQueue _downloads;
   final _requests = <(String, bool), _ImageRequest>{};
-  final _knownCached = <String>{};
+  static const int _maxKnownCachedEntries = 2000;
+  final LinkedHashSet<String> _knownCached = LinkedHashSet<String>();
   int _generation = 0;
   Future<void>? _clearing;
   Future<Map<String, List<String>>>? _legacyAliases;
@@ -22,8 +24,16 @@ class IllustrationCacheManager extends CacheManager {
   int get generation => _generation;
   bool isKnownCached(String url) =>
       _knownCached.contains(illustrationCacheKey(url));
+  void _rememberKnownCached(String key) {
+    _knownCached.remove(key);
+    _knownCached.add(key);
+    while (_knownCached.length > _maxKnownCachedEntries) {
+      _knownCached.remove(_knownCached.first);
+    }
+  }
+
   void markKnownCached(String url) =>
-      _knownCached.add(illustrationCacheKey(url));
+      _rememberKnownCached(illustrationCacheKey(url));
   void clearMemoryIndex() => _knownCached.clear();
 
   Future<FileInfo?> cachedFile(String key) async {
@@ -43,7 +53,7 @@ class IllustrationCacheManager extends CacheManager {
     }
     if (cached != null && await cached.file.exists()) {
       if (generation != _generation || _clearing != null) return null;
-      _knownCached.add(key);
+      _rememberKnownCached(key);
       return cached;
     }
     _knownCached.remove(key);
@@ -108,8 +118,8 @@ class IllustrationCacheManager extends CacheManager {
         if (!job.isWanted) return null;
         final file = await super
             .downloadFile(url, key: key, authHeaders: headers, force: force);
-        if (generation != _generation) return null;
-        _knownCached.add(key!);
+        if (generation != _generation || _clearing != null) return null;
+        _rememberKnownCached(key!);
         return file;
       }, isCurrent: () => job.isWanted).whenComplete(() {
         job.completed = true;

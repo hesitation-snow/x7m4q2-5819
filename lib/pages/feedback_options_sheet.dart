@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../services/app_motion.dart';
 import '../services/app_update_service.dart';
+import '../services/crash_log_service.dart';
+import '../widgets/common.dart';
 import '../widgets/m3_controls.dart';
 import '../widgets/m3_menu_sheet.dart';
 
@@ -32,6 +35,24 @@ Future<void> showFeedbackOptions(BuildContext context) async {
           title: '加入 Telegram 群组',
           trailing: const Icon(Icons.open_in_new_rounded, size: 18),
           onTap: () => Navigator.pop(sheetContext, telegramFeedbackUrl),
+        ),
+        M3OptionTile(
+          icon: Icons.description_outlined,
+          title: '复制诊断日志（已脱敏）',
+          onTap: () async {
+            final report = CrashLogService.instance.buildReport();
+            await Clipboard.setData(ClipboardData(text: report));
+            if (sheetContext.mounted) {
+              Navigator.pop(sheetContext);
+            }
+            if (context.mounted) {
+              showLkSnackBar(
+                context,
+                '已复制最近诊断日志到剪贴板',
+                tone: LkNoticeTone.success,
+              );
+            }
+          },
         ),
       ],
     ),

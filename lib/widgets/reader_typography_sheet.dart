@@ -8,6 +8,7 @@ import 'm3_controls.dart';
 class ReaderTypographySheet extends StatefulWidget {
   final ReaderTypography initialTypography;
   final double fontSize;
+  final ValueChanged<double>? onFontSizePreview;
   final ValueChanged<double>? onFontSizeChanged;
   final Color textColor;
   final Color backgroundColor;
@@ -22,6 +23,7 @@ class ReaderTypographySheet extends StatefulWidget {
     super.key,
     required this.initialTypography,
     required this.fontSize,
+    this.onFontSizePreview,
     this.onFontSizeChanged,
     required this.textColor,
     required this.backgroundColor,
@@ -148,7 +150,8 @@ class ReaderTypographySheetState extends State<ReaderTypographySheet> {
                       defaultValue: 17.0,
                       onChanged: (v) {
                         setState(() => _fontSize = v);
-                        widget.onFontSizeChanged?.call(v);
+                        (widget.onFontSizePreview ?? widget.onFontSizeChanged)
+                            ?.call(v);
                       },
                       onChangeEnd: (v) {
                         widget.onFontSizeChanged?.call(v);

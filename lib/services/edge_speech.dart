@@ -210,6 +210,21 @@ class EdgeSpeechClient {
     if (spoken.isEmpty) {
       throw const EdgeSpeechException('这一段没有可朗读的文本');
     }
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await _synthesizeOnce(spoken, voice);
+      } on EdgeSpeechException catch (e) {
+        if (attempt == 0 && e.message.contains('请检查网络后重试')) {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          continue;
+        }
+        rethrow;
+      }
+    }
+    throw const EdgeSpeechException('在线音源连接失败，请检查网络后重试');
+  }
+
+  Future<Uint8List> _synthesizeOnce(String spoken, EdgeVoice voice) async {
     final client = HttpClient()
       ..userAgent = null
       ..connectionTimeout = const Duration(seconds: 10);

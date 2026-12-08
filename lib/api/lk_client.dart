@@ -115,6 +115,27 @@ class LKClient {
     return b;
   }
 
+  /// 仅从本机磁盘或内存响应缓存读取，不触发网络请求；适用于页面冷启动 SWR 先行渲染。
+  Future<Map<String, dynamic>?> readCached(String cacheKey,
+      {Duration? maxAge}) async {
+    final cached = await _readCached(cacheKey);
+    if (cached == null) return null;
+    if (maxAge != null) {
+      final ageMs = DateTime.now().millisecondsSinceEpoch - cached.savedAt;
+      if (ageMs < 0 || ageMs > maxAge.inMilliseconds) return null;
+    }
+    return Map<String, dynamic>.from(cached.data);
+  }
+
+  static String _httpStatusMessage(int statusCode) => switch (statusCode) {
+        401 => '登录状态已失效，请重新登录(HTTP 401)',
+        403 => '没有权限访问此内容(HTTP 403)',
+        404 => '内容不存在或已删除(HTTP 404)',
+        429 => '请求过于频繁，请稍后重试(HTTP 429)',
+        >= 500 => '服务器开小差了，请稍后重试(HTTP $statusCode)',
+        _ => '网络异常(HTTP $statusCode)',
+      };
+
   /// POST → 校验 code==0 → 返回 data
   Future<Map<String, dynamic>> post(String path, Map<String, dynamic> body,
       {String? accessErrorMessage,
@@ -161,24 +182,36 @@ class LKClient {
     }
 
     Future<Map<String, dynamic>> fetch() async {
-      late final http.Response resp;
-      try {
-        resp = await _http
-            .post(Uri.parse('$base$path'),
-                headers: _headers, body: jsonEncode(body))
-            .timeout(requestTimeout);
-      } on TimeoutException {
-        final fallback = validCachedFallback();
-        if (fallback != null) {
-          return fallback;
+      late http.Response resp;
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          resp = await _http
+              .post(Uri.parse('$base$path'),
+                  headers: _headers, body: jsonEncode(body))
+              .timeout(requestTimeout);
+        } on TimeoutException {
+          final fallback = validCachedFallback();
+          if (fallback != null) {
+            return fallback;
+          }
+          throw LKException(-1, '连接超时，请检查网络后重试');
+        } catch (_) {
+          final fallback = validCachedFallback();
+          if (fallback != null) {
+            return fallback;
+          }
+          throw LKException(-1, '连接失败，请检查网络后重试');
         }
-        throw LKException(-1, '连接超时，请检查网络后重试');
-      } catch (_) {
-        final fallback = validCachedFallback();
-        if (fallback != null) {
-          return fallback;
+        // 仅对带 cacheKey 的幂等只读请求在遇到网关临时故障(502/503/504)时退避重试 1 次。
+        if (attempt == 0 &&
+            cacheKey != null &&
+            (resp.statusCode == 502 ||
+                resp.statusCode == 503 ||
+                resp.statusCode == 504)) {
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+          continue;
         }
-        throw LKException(-1, '连接失败，请检查网络后重试');
+        break;
       }
       if (resp.statusCode >= 400) {
         // 不记录响应正文:错误响应可能包含账号信息或服务端回显内容。
@@ -192,7 +225,7 @@ class LKClient {
         if (resp.statusCode == 401) {
           await expireSessionIfCurrent(requestSecurityKey);
         }
-        throw LKException(resp.statusCode, '网络异常(HTTP ${resp.statusCode})');
+        throw LKException(resp.statusCode, _httpStatusMessage(resp.statusCode));
       }
       final Object? obj;
       try {
@@ -622,6 +655,7 @@ class LKClient {
     final req = http.MultipartRequest(
         'POST', Uri.parse('$base/api/bff/upload-my-avatar-v1'));
     req.headers.addAll({
+      'Accept': 'application/json',
       'User-Agent': _headers['User-Agent']!,
       'Origin': _headers['Origin']!,
       'Referer': _headers['Referer']!,
@@ -642,7 +676,7 @@ class LKClient {
     }
     if (resp.statusCode >= 400) {
       if (resp.statusCode == 401) await expireSessionIfCurrent(key);
-      throw LKException(resp.statusCode, '网络异常(HTTP ${resp.statusCode})');
+      throw LKException(resp.statusCode, _httpStatusMessage(resp.statusCode));
     }
     final Object? decoded;
     try {
@@ -692,7 +726,7 @@ class LKClient {
     }
     if (resp.statusCode >= 400) {
       if (resp.statusCode == 401) await expireSessionIfCurrent(key);
-      throw LKException(resp.statusCode, '网络异常(HTTP ${resp.statusCode})');
+      throw LKException(resp.statusCode, _httpStatusMessage(resp.statusCode));
     }
     final Object? obj;
     try {

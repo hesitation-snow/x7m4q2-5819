@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../reader/indicator_position.dart';
+import '../services/app_motion.dart';
 import 'm3_controls.dart';
 
 /// Paint-only overlay: never changes body constraints or pagination.
@@ -376,7 +377,7 @@ class _IndicatorEditOverlayState extends State<IndicatorEditOverlay> {
     required Widget child,
   }) {
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 150),
+      duration: AppMotion.duration(context, 150),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
         color: isSelected

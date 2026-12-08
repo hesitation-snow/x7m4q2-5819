@@ -1,10 +1,10 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:gal/gal.dart';
 import 'package:http/http.dart' as http;
@@ -80,6 +80,28 @@ class _MediaViewerPageState extends State<MediaViewerPage>
     _index = _urls.indexOf(widget.url).clamp(0, _urls.length - 1);
     _pages = PageController(initialPage: _index);
     _animController = AnimationController.unbounded(vsync: this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _precacheAdjacent(_index);
+    });
+  }
+
+  void _precacheAdjacent(int index) {
+    if (!mounted || _urls.length <= 1) return;
+    for (final neighbor in [index - 1, index + 1]) {
+      if (neighbor < 0 || neighbor >= _urls.length) continue;
+      final url = _urls[neighbor];
+      if (url.isEmpty) continue;
+      precacheImage(
+        CachedNetworkImageProvider(
+          url,
+          cacheManager: widget.cacheManager,
+          cacheKey: widget.cacheManager is IllustrationCacheManager
+              ? illustrationCacheKey(url)
+              : null,
+        ),
+        context,
+      ).catchError((_) {});
+    }
   }
 
   @override
@@ -546,7 +568,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
               _suppressNextTap = false;
               final zoomed =
                   _matrixScale(controller.value) > _zoomedThreshold;
-              controller.value = zoomed
+              final target = zoomed
                   ? Matrix4.identity()
                   : _buildClampedMatrix(
                       scale: _doubleTapScale,
@@ -554,6 +576,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                       ty: -_doubleTapPosition.dy * (_doubleTapScale - 1.0),
                       viewport: viewport,
                     );
+              _animateMatrixTo(controller, target);
               setState(() => _zoomed = !zoomed);
             },
             child: InteractiveViewer(
@@ -610,7 +633,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
       } else {
         final manager = widget.cacheManager ?? DefaultCacheManager();
         final fileInfo = await manager.getFileFromCache(url);
-        if (fileInfo != null && fileInfo.file.existsSync()) {
+        if (fileInfo != null && await fileInfo.file.exists()) {
           bytes = await fileInfo.file.readAsBytes();
         }
       }
@@ -647,7 +670,13 @@ class _MediaViewerPageState extends State<MediaViewerPage>
     final dragProgress = (_dragOffsetY.abs() / 260).clamp(0.0, 1.0);
     final bgAlpha = (1.0 - dragProgress * 0.55).clamp(0.25, 1.0);
     final interactionLocked = _zoomed || _pinchSessionActive;
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.black,
+        systemNavigationBarIconBrightness: Brightness.light,
+      ),
+      child: Scaffold(
       backgroundColor: Colors.black.withValues(alpha: bgAlpha),
       body: Stack(
         children: [
@@ -706,6 +735,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                         _pinchSessionActive = false;
                         _dragOffsetY = 0;
                       });
+                      _precacheAdjacent(index);
                     },
                     itemBuilder: (_, index) => _image(index)),
               ),
@@ -771,6 +801,7 @@ class _MediaViewerPageState extends State<MediaViewerPage>
           ),
         ],
       ),
+    ),
     );
   }
 }

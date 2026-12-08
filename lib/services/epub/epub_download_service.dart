@@ -185,6 +185,23 @@ class EpubDownloadService {
   int _activeIllustrationChapters = 0;
   String? _activePackagingOutputPath;
 
+  static Future<void> _writeStringAtomic(File target, String content) async {
+    await target.parent.create(recursive: true);
+    final temp = File(
+        '${target.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
+    try {
+      await temp.writeAsString(content, flush: true);
+      if (await target.exists()) {
+        await target.delete();
+      }
+      await temp.rename(target.path);
+    } finally {
+      if (await temp.exists()) {
+        await temp.delete().catchError((_) => temp);
+      }
+    }
+  }
+
   http.Client _acquireDownloadClient() => _downloadHttpClient ??= http.Client();
 
   void _closeDownloadClient() {
@@ -229,7 +246,10 @@ class EpubDownloadService {
         if (decoded is Map) {
           for (final entry in decoded.entries) {
             if (entry.key is String && entry.value is String) {
-              _imageMap[entry.key as String] = entry.value as String;
+              final cleanUrl = entry.key as String;
+              final fileName = entry.value as String;
+              _imageMap[cleanUrl] = fileName;
+              _claimedFileNames[fileName] = illustrationCacheKey(cleanUrl);
             }
           }
         }
@@ -243,7 +263,7 @@ class EpubDownloadService {
       if (_taskGeneration != generation || _isCanceledFlag) return;
       try {
         if (!await mapFile.parent.exists()) return;
-        await mapFile.writeAsString(jsonEncode(snapshot));
+        await _writeStringAtomic(mapFile, jsonEncode(snapshot));
       } catch (_) {}
     });
     _imageMapWriteTail = next;
@@ -360,7 +380,9 @@ class EpubDownloadService {
       if (_taskGeneration == cleanupGeneration) {
         await _deleteTaskDirectory(task.bookId, ownerUid: task.ownerUid);
       }
-    } catch (_) {}
+    } finally {
+      _canceling = false;
+    }
   }
 
   /// 检查当前是否有正在进行的任务
@@ -766,12 +788,13 @@ class EpubDownloadService {
     final allCollectedChapters = <EpubChapterItem>[];
     final seenChapterIds = <int>{};
 
+    const maxCatalogPages = 200;
     for (final volume in task.selectedVolumes) {
       if (_isCanceledFlag || _isPausedFlag) return const [];
       var page = 1;
       var hasMore = true;
 
-      while (hasMore) {
+      while (hasMore && page <= maxCatalogPages) {
         if (_isCanceledFlag || _isPausedFlag) return const [];
         final chapterPage = await _networkSemaphore.run(() => LKApi.chapterPage(
               task.bookId,
@@ -980,13 +1003,15 @@ class EpubDownloadService {
         if (_isCanceledFlag || _isPausedFlag) return;
 
         // 写入独立章节文件
-        await chFile.writeAsString(jsonEncode({
-          'chapter_id': detail.chapterId,
-          'chapter_no': detail.chapterNo,
-          'title': detail.title,
-          'body_text': detail.bodyText,
-          'body_html': detail.bodyHtml,
-        }));
+        await _writeStringAtomic(
+            chFile,
+            jsonEncode({
+              'chapter_id': detail.chapterId,
+              'chapter_no': detail.chapterNo,
+              'title': detail.title,
+              'body_text': detail.bodyText,
+              'body_html': detail.bodyHtml,
+            }));
 
         if (_isCanceledFlag || _isPausedFlag) return;
 
@@ -1012,14 +1037,19 @@ class EpubDownloadService {
           _pausedFrom = EpubTaskPhase.downloadingContent;
           _isPausedFlag = true;
           _speedTracker.reset();
-          currentTask.value = currentTask.value?.copyWith(
+          final paused = currentTask.value?.copyWith(
             phase: EpubTaskPhase.paused,
             statusMessage: '服务端访问过于频繁（429），已自动暂停，请稍后继续',
             speedText: '',
             currentIllustrationIndex: 0,
             currentIllustrationTotal: 0,
           );
-          await _saveTaskCheckpoint(currentTask.value!);
+          if (paused != null) {
+            final checkpoint = _saveTaskCheckpoint(paused);
+            _pauseCheckpoint = checkpoint;
+            currentTask.value = paused;
+            await checkpoint;
+          }
           return;
         }
         final errorMsg = _friendlyErrorMessage(e);
@@ -1434,78 +1464,98 @@ class EpubDownloadService {
     }
   }
 
-  /// 构建标准排版的 UTF-8 纯文本 TXT 文件
+  /// 构建标准排版的 UTF-8 纯文本 TXT 文件（流式写入，避免整本字符串常驻内存）
   static Future<int> _buildTxtFile(
     EpubDownloadTask task,
     Directory taskDir,
     String outputPath,
   ) async {
     final chaptersDir = Directory('${taskDir.path}/chapters');
-    final buffer = StringBuffer();
-
-    // 1. 书籍元数据头部
-    buffer.writeln(task.effectiveTitle);
-    buffer.writeln('作者：${task.authorName}');
-    if (task.summary.trim().isNotEmpty) {
-      buffer.writeln();
-      buffer.writeln('【简介】');
-      buffer.writeln(task.summary.trim());
-    }
-    buffer.writeln();
-    buffer.writeln('========================================');
-    buffer.writeln();
-
-    // 2. 遍历各卷各章节
-    int? currentVolId;
-    for (final ch in task.chapters) {
-      if (!task.completedChapterIds.contains(ch.chapterId)) {
-        continue;
-      }
-      final chFile = File('${chaptersDir.path}/${ch.chapterId}.json');
-      if (!await chFile.exists()) continue;
-
-      String chTitle = ch.title;
-      String bodyText = '';
-      try {
-        final json =
-            jsonDecode(await chFile.readAsString()) as Map<String, dynamic>;
-        chTitle = (json['title'] ?? ch.title).toString().trim();
-        bodyText = (json['body_text'] ?? '').toString();
-      } catch (_) {
-        continue;
-      }
-
-      // 如果跨卷，输出分卷标题
-      if (ch.volumeId != currentVolId) {
-        currentVolId = ch.volumeId;
-        if (ch.volumeTitle.trim().isNotEmpty) {
-          buffer.writeln();
-          buffer.writeln('========================================');
-          buffer.writeln(ch.volumeTitle.trim());
-          buffer.writeln('========================================');
-          buffer.writeln();
-        }
-      }
-
-      // 章节标题
-      buffer.writeln(chTitle);
-      buffer.writeln('----------------------------------------');
-      buffer.writeln();
-
-      // 正文内容（清理多余空行，保持规范段落）
-      final cleanText =
-          bodyText.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
-      if (cleanText.isNotEmpty) {
-        buffer.writeln(cleanText);
-      }
-      buffer.writeln();
-      buffer.writeln();
-    }
-
-    final bytes = utf8.encode(buffer.toString());
     final outFile = File(outputPath);
-    await outFile.writeAsBytes(bytes);
-    return bytes.length;
+    await outFile.parent.create(recursive: true);
+    final tempFile = File(
+        '${outFile.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
+    IOSink? sink;
+    try {
+      sink = tempFile.openWrite(encoding: utf8);
+
+      // 1. 书籍元数据头部
+      sink.writeln(task.effectiveTitle);
+      sink.writeln('作者：${task.authorName}');
+      if (task.summary.trim().isNotEmpty) {
+        sink.writeln();
+        sink.writeln('【简介】');
+        sink.writeln(task.summary.trim());
+      }
+      sink.writeln();
+      sink.writeln('========================================');
+      sink.writeln();
+
+      // 2. 遍历各卷各章节
+      int? currentVolId;
+      for (final ch in task.chapters) {
+        if (!task.completedChapterIds.contains(ch.chapterId)) {
+          continue;
+        }
+        final chFile = File('${chaptersDir.path}/${ch.chapterId}.json');
+        if (!await chFile.exists()) continue;
+
+        String chTitle = ch.title;
+        String bodyText = '';
+        try {
+          final json =
+              jsonDecode(await chFile.readAsString()) as Map<String, dynamic>;
+          chTitle = (json['title'] ?? ch.title).toString().trim();
+          bodyText = (json['body_text'] ?? '').toString();
+        } catch (_) {
+          continue;
+        }
+
+        // 如果跨卷，输出分卷标题
+        if (ch.volumeId != currentVolId) {
+          currentVolId = ch.volumeId;
+          if (ch.volumeTitle.trim().isNotEmpty) {
+            sink.writeln();
+            sink.writeln('========================================');
+            sink.writeln(ch.volumeTitle.trim());
+            sink.writeln('========================================');
+            sink.writeln();
+          }
+        }
+
+        // 章节标题
+        sink.writeln(chTitle);
+        sink.writeln('----------------------------------------');
+        sink.writeln();
+
+        // 正文内容（清理多余空行，保持规范段落）
+        final cleanText =
+            bodyText.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
+        if (cleanText.isNotEmpty) {
+          sink.writeln(cleanText);
+        }
+        sink.writeln();
+        sink.writeln();
+      }
+
+      await sink.flush();
+      await sink.close();
+      sink = null;
+      if (await outFile.exists()) {
+        await outFile.delete();
+      }
+      await tempFile.rename(outFile.path);
+      return await outFile.length();
+    } finally {
+      if (sink != null) {
+        try {
+          await sink.close();
+        } catch (_) {}
+      }
+      if (await tempFile.exists()) {
+        await tempFile.delete().catchError((_) => tempFile);
+      }
+    }
   }
 
   bool _isRateLimitError(dynamic e) {
@@ -1553,7 +1603,7 @@ class EpubDownloadService {
             await _getTaskDirectory(task.bookId, ownerUid: task.ownerUid);
         if (!await taskDir.exists()) return;
         final file = File('${taskDir.path}/meta.json');
-        await file.writeAsString(jsonEncode(task.toJson()));
+        await _writeStringAtomic(file, jsonEncode(task.toJson()));
       } catch (_) {}
     });
     _checkpointTail = next;
@@ -1563,7 +1613,8 @@ class EpubDownloadService {
   /// 清除 EPUB 制作产生的临时任务和导出文件。
   /// 当 [includeActiveTask] 为 false（例如设置页全量清缓存）时，保留正在运行、暂停、
   /// 编辑元数据或刚刚完成的活跃任务文件，避免误删。
-  static Future<void> clearAllTempFiles({bool includeActiveTask = false}) async {
+  static Future<void> clearAllTempFiles(
+      {bool includeActiveTask = false, bool throwOnError = false}) async {
     try {
       final temp = await getTemporaryDirectory();
       final makerDir = Directory('${temp.path}/epub_maker');
@@ -1610,7 +1661,10 @@ class EpubDownloadService {
         if (name == 'tasks' || name == 'exports') continue;
         await entity.delete(recursive: true).catchError((_) => entity);
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[EpubDownloadService] clearAllTempFiles failed: $e');
+      if (throwOnError) rethrow;
+    }
   }
 
   /// 计算 EPUB 制作所占用的临时缓存体积

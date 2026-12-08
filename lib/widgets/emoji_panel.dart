@@ -15,6 +15,7 @@ import '../widgets/common.dart';
 abstract final class LkEmojiKeyboardHeight {
   static const String _prefsKey = 'last_keyboard_height';
   static double _cachedHeight = 0;
+  static Timer? _persistTimer;
 
   static Future<void> warmUp() async {
     if (_cachedHeight > 150) return;
@@ -30,11 +31,15 @@ abstract final class LkEmojiKeyboardHeight {
   static void recordInset(double inset) {
     if (inset > 150 && inset > _cachedHeight) {
       _cachedHeight = inset;
-      unawaited(
-        SharedPreferences.getInstance().then((prefs) {
-          prefs.setDouble(_prefsKey, inset);
-        }).catchError((Object _) {}),
-      );
+      _persistTimer?.cancel();
+      final target = inset;
+      _persistTimer = Timer(const Duration(milliseconds: 250), () {
+        unawaited(
+          SharedPreferences.getInstance().then((prefs) {
+            prefs.setDouble(_prefsKey, target);
+          }).catchError((Object _) {}),
+        );
+      });
     }
   }
 

@@ -333,6 +333,27 @@ class EpubDownloadTask {
       };
 
   factory EpubDownloadTask.fromJson(Map<String, dynamic> json) {
+    final chapters = (json['chapters'] as List?)
+            ?.map((e) => EpubChapterItem.fromJson(e as Map<String, dynamic>))
+            .toList() ??
+        const <EpubChapterItem>[];
+    final volumeTitles = <int, String>{};
+    for (final ch in chapters) {
+      if (ch.volumeId > 0 && ch.volumeTitle.isNotEmpty) {
+        volumeTitles.putIfAbsent(ch.volumeId, () => ch.volumeTitle);
+      }
+    }
+    final selectedVolumes = <LKVolume>[];
+    final seenVolIds = <int>{};
+    for (final rawVolId in (json['selected_volume_ids'] as List?) ?? const []) {
+      final volId = (rawVolId as num?)?.toInt() ?? 0;
+      if (volId > 0 && seenVolIds.add(volId)) {
+        selectedVolumes.add(LKVolume(
+          volumeId: volId,
+          title: volumeTitles[volId] ?? '第$volId卷',
+        ));
+      }
+    }
     return EpubDownloadTask(
       bookId: json['book_id'] as int? ?? 0,
       bookTitle: (json['book_title'] ?? '').toString(),
@@ -346,11 +367,8 @@ class EpubDownloadTask {
       options: json['options'] != null
           ? EpubExportOptions.fromJson(json['options'] as Map<String, dynamic>)
           : const EpubExportOptions(),
-      selectedVolumes: const [],
-      chapters: (json['chapters'] as List?)
-              ?.map((e) => EpubChapterItem.fromJson(e as Map<String, dynamic>))
-              .toList() ??
-          const [],
+      selectedVolumes: selectedVolumes,
+      chapters: chapters,
       completedChapterIds: (json['completed_chapter_ids'] as List?)
               ?.map((e) => (e as num).toInt())
               .toSet() ??

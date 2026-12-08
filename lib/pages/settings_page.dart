@@ -94,29 +94,90 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _clearAllCaches() async {
-    final confirmed = await showDialog<bool>(
+    final sizes = await YomiruAppCache.groupSizes();
+    if (!mounted) return;
+    final allGroups = YomiruAppCache.allGroupHandlers();
+    final selected = sizes.entries
+        .where((e) => e.value > 0)
+        .map((e) => e.key)
+        .toSet();
+    if (selected.isEmpty) {
+      selected.addAll(allGroups.keys);
+    }
+    final action = await showDialog<Set<String>>(
       animationStyle: AppMotion.style(context),
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        title: const Text('清除缓存'),
-        content: Text(
-          '将清除所有缓存图片、$_readerCacheCount 章正文和可重新获取的页面数据。'
-          '不会影响登录状态、本机书架或阅读进度。',
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          title: const Text('清除缓存'),
+          content: SizedBox(
+            width: 360,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '不会影响登录状态、本机书架或阅读进度（共 $_readerCacheCount 章正文）。',
+                    style: Theme.of(dialogCtx).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 8),
+                  for (final name in allGroups.keys)
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      value: selected.contains(name),
+                      title: Text(name),
+                      secondary: Text(
+                        _formatCacheSize(sizes[name] ?? 0),
+                        style: Theme.of(dialogCtx).textTheme.bodySmall,
+                      ),
+                      onChanged: (checked) => setDialogState(() {
+                        if (checked == true) {
+                          selected.add(name);
+                        } else {
+                          selected.remove(name);
+                        }
+                      }),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: selected.isEmpty
+                  ? null
+                  : () => Navigator.pop(dialogCtx, Set<String>.of(selected)),
+              child: const Text('清除所选'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pop(dialogCtx, allGroups.keys.toSet()),
+              child: const Text('全部清除'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(dialogCtx, false),
-              child: const Text('取消')),
-          FilledButton(
-              onPressed: () => Navigator.pop(dialogCtx, true),
-              child: const Text('清除')),
-        ],
       ),
     );
-    if (confirmed != true || !mounted || _clearingCache) return;
+    if (action == null || action.isEmpty || !mounted || _clearingCache) return;
     setState(() => _clearingCache = true);
     try {
-      await YomiruAppCache.clearAll();
+      if (action.length == allGroups.length) {
+        await YomiruAppCache.clearAll();
+      } else {
+        await YomiruAppCache.clearGroups({
+          for (final name in action)
+            if (allGroups[name] != null) name: allGroups[name]!,
+        });
+        PaintingBinding.instance.imageCache
+          ..clear()
+          ..clearLiveImages();
+      }
       if (!mounted) return;
       showFloatingPrompt(context, '缓存已清除');
     } catch (e) {
@@ -385,15 +446,22 @@ class _SettingsPageState extends State<SettingsPage> {
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => _darkMode(context),
             ),
-            ValueListenableBuilder<bool>(
-              valueListenable: LKStore.pureBlackDark,
-              builder: (context, pureBlack, _) => SwitchListTile(
-                secondary:
-                    _settingsIcon(context, Icons.nightlight_round_outlined),
-                title: const Text('深色模式使用纯黑主题'),
-                value: pureBlack,
-                onChanged: LKStore.setPureBlackDark,
-              ),
+            ValueListenableBuilder<ThemeMode>(
+              valueListenable: LKStore.themeMode,
+              builder: (context, themeMode, _) {
+                final lightOnly = themeMode == ThemeMode.light;
+                return ValueListenableBuilder<bool>(
+                  valueListenable: LKStore.pureBlackDark,
+                  builder: (context, pureBlack, _) => SwitchListTile(
+                    secondary:
+                        _settingsIcon(context, Icons.nightlight_round_outlined),
+                    title: const Text('深色模式使用纯黑主题'),
+                    subtitle: lightOnly ? const Text('浅色模式下不生效') : null,
+                    value: pureBlack,
+                    onChanged: lightOnly ? null : LKStore.setPureBlackDark,
+                  ),
+                );
+              },
             ),
             ValueListenableBuilder<int?>(
               valueListenable: LKStore.themeSeedColor,
@@ -757,7 +825,11 @@ class _SettingsPageState extends State<SettingsPage> {
                   }
                   if (LKClient.shared.session.isLoggedIn) return;
                   if (!context.mounted) return;
-                  showLkError(context, allDevices ? '已退出所有设备' : '已退出本机');
+                  showLkSnackBar(
+                    context,
+                    allDevices ? '已退出所有设备' : '已退出本机',
+                    tone: LkNoticeTone.success,
+                  );
                   Navigator.pop(context);
                 },
               ),

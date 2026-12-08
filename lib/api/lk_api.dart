@@ -226,12 +226,37 @@ class LKApi {
     return book;
   }
 
-  static Future<LKReaderBootstrap> readerBootstrap(int bookId) async {
+  static Future<LKBook?> cachedBookDetail(int bookId) async {
+    final cached =
+        await client.readCached('book_detail_${client.session.uid}-$bookId');
+    if (cached == null) return null;
+    try {
+      return LKBook.fromJson(cached);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<LKReaderBootstrap> readerBootstrap(int bookId,
+      {bool forceRefresh = false}) async {
     final bootstrap = LKReaderBootstrap.fromJson(await client.post(
         '/api/bff/reader-bootstrap-v1', client.authed({'book_id': bookId}),
+        cacheKey: 'reader_bootstrap_${client.session.uid}-$bookId',
+        forceRefresh: forceRefresh,
         requestTimeout: const Duration(seconds: 20)));
     if (bootstrap.book.isBrave) unawaited(LKStore.markBookBrave(bookId));
     return bootstrap;
+  }
+
+  static Future<LKReaderBootstrap?> cachedReaderBootstrap(int bookId) async {
+    final cached = await client
+        .readCached('reader_bootstrap_${client.session.uid}-$bookId');
+    if (cached == null) return null;
+    try {
+      return LKReaderBootstrap.fromJson(cached);
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<List<LKVolume>> volumes(int bookId, int page,
@@ -252,6 +277,20 @@ class LKApi {
         .whereType<Map>()
         .map((e) => LKVolume.fromJson(Map<String, dynamic>.from(e)))
         .toList();
+  }
+
+  static Future<List<LKVolume>?> cachedVolumes(int bookId, int page,
+      {int pageSize = 50}) async {
+    final d = await client.readCached('book_volumes_$bookId-$page-$pageSize');
+    if (d == null) return null;
+    try {
+      return ((d['list'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => LKVolume.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<LKVolumePage> volumeCatalogPage(int bookId, int page,
@@ -1290,6 +1329,12 @@ class LKApi {
     }
 
     return loadAllPages ? loadAllMedalPages(page) : page(0);
+  }
+
+  static Future<Map<String, dynamic>> medalCenterFirstPage() {
+    final requestClient = client;
+    return requestClient.post('/api/bff/my-medal-center-v1',
+        requestClient.authed({'page': 0, 'pageSize': 20}));
   }
 
   static Future<void> exchangeMedal(int medalId, {int? goodsId}) async {

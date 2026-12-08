@@ -62,6 +62,7 @@ class LkEmojiText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final segments = parseLkEmojiText(text, emojiUrls);
+    final scaledEmojiSize = MediaQuery.textScalerOf(context).scale(emojiSize);
     return Text.rich(
       TextSpan(
         children: [
@@ -77,9 +78,10 @@ class LkEmojiText extends StatelessWidget {
                     fadeOutDuration: AppMotion.duration(context, 1000),
                     fadeInDuration: AppMotion.duration(context, 500),
                     imageUrl: segment.imageUrl!,
-                    width: emojiSize,
-                    height: emojiSize,
-                    memCacheWidth: imageCacheDimension(context, emojiSize),
+                    width: scaledEmojiSize,
+                    height: scaledEmojiSize,
+                    memCacheWidth:
+                        imageCacheDimension(context, scaledEmojiSize),
                     fit: BoxFit.contain,
                     errorWidget: (_, __, ___) => Text(
                       segment.text,

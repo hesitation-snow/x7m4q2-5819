@@ -23,6 +23,7 @@ import '../widgets/content_state_view.dart';
 import '../widgets/m3_menu_sheet.dart';
 import 'book_detail_page.dart';
 import 'dynamic_page.dart';
+import 'login_page.dart';
 import 'reader_page.dart';
 import 'search_page.dart';
 
@@ -2503,7 +2504,22 @@ class _WelfarePageState extends State<WelfarePage> with WidgetsBindingObserver {
     if (!LKClient.shared.session.isLoggedIn) {
       return Scaffold(
         appBar: AppBar(title: const Text('任务中心')),
-        body: const Center(child: Text('登录后才能使用任务中心')),
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('登录后才能使用任务中心'),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const LoginPage()),
+                ),
+                child: const Text('前往登录'),
+              ),
+            ],
+          ),
+        ),
       );
     }
     final scheme = Theme.of(context).colorScheme;

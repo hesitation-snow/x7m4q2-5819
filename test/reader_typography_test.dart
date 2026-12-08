@@ -270,5 +270,19 @@ void main() {
         expect(tile.tileColor, equals(Colors.transparent));
       }
     });
+    test('compact and loose presets adjust vertical margins around standard', () {
+      final std = ReaderTypography.standard()
+          .computePadding(screenWidth: 390, screenHeight: 844);
+      final compact = ReaderTypography.compact()
+          .computePadding(screenWidth: 390, screenHeight: 844);
+      final loose = ReaderTypography.loose()
+          .computePadding(screenWidth: 390, screenHeight: 844);
+      expect(std.top, 56.0);
+      expect(std.bottom, 70.0);
+      expect(compact.top, lessThan(std.top));
+      expect(compact.bottom, lessThan(std.bottom));
+      expect(loose.top, greaterThan(std.top));
+      expect(loose.bottom, greaterThan(std.bottom));
+    });
   });
 }

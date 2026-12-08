@@ -48,7 +48,21 @@ List<SpeechSegment> splitSpeechSegments(
     final text = block.text;
     var start = 0;
     for (var i = 0; i < text.length; i++) {
-      if (_isSentencePunctuation(text.codeUnitAt(i))) {
+      final unit = text.codeUnitAt(i);
+      if (_isSentencePunctuation(unit)) {
+        // 避免把小数点（如 3.14）切分成两句
+        if (unit == 0x002e &&
+            i > 0 &&
+            i + 1 < text.length &&
+            _isAsciiDigit(text.codeUnitAt(i - 1)) &&
+            _isAsciiDigit(text.codeUnitAt(i + 1))) {
+          continue;
+        }
+        // 将连续的句末标点（如 ...、！？）归入同一句，避免产生空白/纯标点片段
+        while (i + 1 < text.length &&
+            _isSentencePunctuation(text.codeUnitAt(i + 1))) {
+          i++;
+        }
         _appendSpeakableRange(output, block, start, i + 1, maxCodeUnits);
         start = i + 1;
       }
@@ -78,6 +92,8 @@ bool _isPreferredBoundary(int unit) =>
 
 bool _isWhitespaceUnit(int unit) =>
     unit <= 0x20 || unit == 0x3000 || (unit >= 0x2000 && unit <= 0x200a);
+
+bool _isAsciiDigit(int unit) => unit >= 0x0030 && unit <= 0x0039;
 
 bool _isSurrogateHigh(int unit) => unit >= 0xd800 && unit <= 0xdbff;
 bool _isSurrogateLow(int unit) => unit >= 0xdc00 && unit <= 0xdfff;
@@ -179,9 +195,8 @@ void _appendSpeakableRange(
 }
 
 bool _containsSpeakable(String text, int from, int to) {
-  for (var i = from; i < to; i++) {
-    final unit = text.codeUnitAt(i);
-    if (_isSpeakable(unit) && !_isPunctuationOrSymbol(unit)) return true;
+  for (final rune in text.substring(from, to).runes) {
+    if (_isSpeakable(rune) && !_isPunctuationOrSymbol(rune)) return true;
   }
   return false;
 }

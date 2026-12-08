@@ -184,4 +184,75 @@ void main() {
     expect(find.textContaining('经验 '), findsNothing);
     expect(find.textContaining('升级经验参考'), findsNothing);
   });
+
+  testWidgets(
+      'my profile displays all owned non-task medals with equipped first',
+      (tester) async {
+    LKClient.shared.session
+      ..securityKey = 'test-session'
+      ..uid = 42;
+    LKApi.client = LKClient.forTesting(httpClient: MockClient((request) async {
+      final path = request.url.path;
+      final Map<String, dynamic> data;
+      if (path.contains('my-home-v1')) {
+        data = {
+          'profile': {'uid': 42, 'nickname': '测试用户'}
+        };
+      } else if (path.contains('my-medals-v1')) {
+        data = {
+          'list': [
+            {'medal_id': 1, 'name': '任务ID勋章', 'image': '', 'equipped': true},
+            {'medal_id': 2, 'name': '未佩戴一', 'image': '', 'equipped': false},
+            {'medal_id': 3, 'name': '已佩戴一', 'image': '', 'equipped': true},
+            {'medal_id': 4, 'name': '任务名称勋章', 'image': '', 'equipped': true},
+            {'medal_id': 5, 'name': '未佩戴二', 'image': '', 'equipped': false},
+            {'medal_id': 6, 'name': '已佩戴二', 'image': '', 'equipped': true},
+            {'medal_id': 7, 'name': '未佩戴三', 'image': '', 'equipped': false},
+            {'medal_id': 8, 'name': '已佩戴三', 'image': '', 'equipped': true},
+          ],
+        };
+      } else if (path.contains('my-medal-center-v1')) {
+        data = {
+          'task_medals': [
+            {'medal_id': 1, 'name': '中心任务甲'},
+            {'task_id': 99, 'name': '任务名称勋章'},
+          ],
+        };
+      } else {
+        data = <String, dynamic>{};
+      }
+      return http.Response(jsonEncode({'code': 0, 'data': data}), 200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }));
+
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: MyTab())));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('任务ID勋章'), findsNothing);
+    expect(find.byTooltip('任务名称勋章'), findsNothing);
+
+    final expectedOrder = [
+      '已佩戴一',
+      '已佩戴二',
+      '已佩戴三',
+      '未佩戴一',
+      '未佩戴二',
+      '未佩戴三',
+    ];
+    for (final name in expectedOrder) {
+      expect(find.byTooltip(name), findsOneWidget);
+    }
+
+    final wrap = tester.widget<Wrap>(find.byType(Wrap).first);
+    final actualNames = wrap.children
+        .whereType<Tooltip>()
+        .map((tooltip) => tooltip.message)
+        .toList();
+    expect(actualNames, expectedOrder);
+
+    await tester.tap(find.byTooltip('未佩戴三'));
+    await tester.pump();
+    expect(find.text('未佩戴三'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+  });
 }

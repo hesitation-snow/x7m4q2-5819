@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui show BoxHeightStyle, BoxWidthStyle, TextBox;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_open_chinese_convert/flutter_open_chinese_convert.dart';
@@ -213,6 +214,29 @@ class StructuredBlock {
   bool get isHeading => type == StructuredBlockType.heading;
   bool get isBlockquote => type == StructuredBlockType.blockquote;
   bool get isListItem => type == StructuredBlockType.listItem;
+
+  /// 用于 TTS 朗读的纯正文本：剥离行内注音括号（如 `漢字(かんじ)` -> `漢字`），
+  /// 避免朗读器重复播报基础词与读音；原文偏移与选区仍以 [text] 为准。
+  String get speakableText {
+    if (runs.isEmpty) return text;
+    final buffer = StringBuffer();
+    for (final run in runs) {
+      final ruby = run.rubyText;
+      if (ruby != null && ruby.isNotEmpty) {
+        final suffix = '($ruby)';
+        if (run.text.endsWith(suffix)) {
+          final base = run.text.substring(0, run.text.length - suffix.length);
+          if (base.isNotEmpty &&
+              (run.rubyBaseText == null || run.rubyBaseText == base)) {
+            buffer.write(base);
+            continue;
+          }
+        }
+      }
+      buffer.write(run.text);
+    }
+    return buffer.toString();
+  }
 
   /// 注音的正文字符范围。区间沿用 [text] 的 UTF-16 偏移，和分页、选区一致。
   List<StructuredRubyAnnotation> rubyAnnotations({
@@ -662,6 +686,19 @@ class StructuredRubyAnnotation {
   final String text;
   final double fontSize;
   final TextStyle style;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StructuredRubyAnnotation &&
+          start == other.start &&
+          end == other.end &&
+          text == other.text &&
+          fontSize == other.fontSize &&
+          style == other.style;
+
+  @override
+  int get hashCode => Object.hash(start, end, text, fontSize, style);
 }
 
 @immutable
@@ -681,6 +718,21 @@ class StructuredVerticalAnnotation {
   final StructuredVerticalAlignment alignment;
   final TextStyle style;
   final String? footnoteReference;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StructuredVerticalAnnotation &&
+          start == other.start &&
+          end == other.end &&
+          text == other.text &&
+          alignment == other.alignment &&
+          style == other.style &&
+          footnoteReference == other.footnoteReference;
+
+  @override
+  int get hashCode =>
+      Object.hash(start, end, text, alignment, style, footnoteReference);
 }
 
 // A very narrow line can force a marker to wrap even inside its brackets.
@@ -981,9 +1033,12 @@ class _StructuredRubyPainter extends CustomPainter {
       );
       if (boxes.isEmpty) continue;
 
-      final left = boxes.map((box) => box.left).reduce(math.min);
-      final right = boxes.map((box) => box.right).reduce(math.max);
       final firstTop = boxes.first.top;
+      final firstLineBoxes =
+          boxes.where((box) => (box.top - firstTop).abs() < 2.0).toList();
+      final lineBoxes = firstLineBoxes.isEmpty ? boxes : firstLineBoxes;
+      final left = lineBoxes.map((box) => box.left).reduce(math.min);
+      final right = lineBoxes.map((box) => box.right).reduce(math.max);
 
       notePainter.text = TextSpan(
         text: annotation.text,
@@ -1021,9 +1076,9 @@ class _StructuredRubyPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _StructuredRubyPainter oldDelegate) =>
-      !identical(oldDelegate.span, span) ||
-      oldDelegate.annotations != annotations ||
-      oldDelegate.verticalAnnotations != verticalAnnotations ||
+      oldDelegate.span != span ||
+      !listEquals(oldDelegate.annotations, annotations) ||
+      !listEquals(oldDelegate.verticalAnnotations, verticalAnnotations) ||
       oldDelegate.textDirection != textDirection ||
       oldDelegate.textScaler != textScaler ||
       oldDelegate.locale != locale ||
@@ -1744,7 +1799,8 @@ class StructuredContentParser {
       } else if (hex.length == 8) {
         final numVal = int.tryParse(hex, radix: 16);
         if (numVal != null) {
-          return Color(numVal);
+          // CSS #RRGGBBAA -> Flutter Color(0xAARRGGBB)
+          return Color(((numVal & 0xFF) << 24) | (numVal >> 8));
         }
       }
       return null;

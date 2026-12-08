@@ -26,6 +26,10 @@ import UIKit
 
       epubChannel.setMethodCallHandler { [weak self] (call, result) in
         if call.method == "saveDocument" {
+          if self?.documentPickerDelegate != nil {
+            result(FlutterError(code: "SAVE_IN_PROGRESS", message: "Another save operation is already in progress", details: nil))
+            return
+          }
           guard let args = call.arguments as? [String: Any],
                 let filePath = args["filePath"] as? String else {
             result(FlutterError(code: "INVALID_ARGUMENTS", message: "Missing filePath", details: nil))
@@ -86,18 +90,12 @@ import UIKit
 
   private func topViewController() -> UIViewController? {
     var rootVC: UIViewController?
-    if #available(iOS 13.0, *) {
-      let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-      for scene in scenes {
-        if let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first {
-          rootVC = window.rootViewController
-          break
-        }
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    for scene in scenes {
+      if let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first {
+        rootVC = window.rootViewController
+        break
       }
-    }
-    if rootVC == nil {
-      let keyWindow = UIApplication.shared.windows.first(where: { $0.isKeyWindow }) ?? UIApplication.shared.keyWindow
-      rootVC = keyWindow?.rootViewController
     }
     var top = rootVC
     while let presented = top?.presentedViewController {

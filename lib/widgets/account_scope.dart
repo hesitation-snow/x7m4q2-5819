@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../api/lk_client.dart';
+import '../pages/login_page.dart';
 
 /// Recreates private page state whenever the active session changes.
 class AccountScope extends StatelessWidget {
@@ -15,7 +16,22 @@ class AccountScope extends StatelessWidget {
           if (!session.isLoggedIn) {
             return Scaffold(
               appBar: AppBar(title: Text(title)),
-              body: Center(child: Text('登录后才能查看$title')),
+              body: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('登录后才能查看$title'),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const LoginPage()),
+                      ),
+                      child: const Text('去登录'),
+                    ),
+                  ],
+                ),
+              ),
             );
           }
           return KeyedSubtree(

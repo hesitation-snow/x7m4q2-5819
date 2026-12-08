@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:io' show Platform;
 
 import 'package:audio_service/audio_service.dart';
@@ -15,8 +16,9 @@ Future<ReaderAudioHandler> ensureReaderAudioHandler() async {
   if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) {
     throw UnsupportedError('AudioService is unavailable in headless tests');
   }
-  if (_initialization != null) return _initialization!;
-  final initialization = AudioService.init<ReaderAudioHandler>(
+  if (_initialization != null) return _initialization!.timeout(const Duration(seconds: 15));
+  late final Future<ReaderAudioHandler> tracked;
+  tracked = AudioService.init<ReaderAudioHandler>(
     builder: ReaderAudioHandler.new,
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'moe.yutro.yomiru.reader',
@@ -28,13 +30,14 @@ Future<ReaderAudioHandler> ensureReaderAudioHandler() async {
       androidNotificationOngoing: false,
       androidStopForegroundOnPause: false,
     ),
-  ).timeout(const Duration(seconds: 15));
-  _initialization = initialization;
-  try {
-    final handler = await initialization;
+  ).then((handler) {
     activeReaderAudioHandler = handler;
     return handler;
-  } finally {
-    if (identical(_initialization, initialization)) _initialization = null;
-  }
+  }).whenComplete(() {
+    if (identical(_initialization, tracked)) _initialization = null;
+  });
+  _initialization = tracked;
+  // 若超时仍保持同一初始化 Future 活跃，防止二次调用 AudioService.init，同时避免未捕获异步异常。
+  unawaited(tracked.then<void>((_) {}, onError: (_) {}));
+  return tracked.timeout(const Duration(seconds: 15));
 }

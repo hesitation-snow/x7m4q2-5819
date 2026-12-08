@@ -121,4 +121,11 @@ void main() {
         throwsFormatException);
     expect(prefs.getString('reader_bookmarks_v1_0_1_2'), raw);
   });
+  test('bookmarkImageFingerprint ignores CDN query string changes', () {
+    const a =
+        'https://api.lightnovel.fun/upload-files/images/202501/0123456789abcdef0123456789abcdef.jpg?m=abc&t=111';
+    const b =
+        'https://api.lightnovel.fun/upload-files/images/202501/0123456789abcdef0123456789abcdef.jpg?m=xyz&t=222';
+    expect(bookmarkImageFingerprint(a), bookmarkImageFingerprint(b));
+  });
 }

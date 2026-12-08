@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 
 import '../api/lk_api.dart';
 import '../api/lk_client.dart';
+import '../services/emoji_catalog.dart';
 import '../widgets/common.dart';
 import '../widgets/content_state_view.dart';
+import '../widgets/emoji_text.dart';
 import '../widgets/scrollable_status.dart';
 import 'user_profile_page.dart';
 
@@ -248,104 +250,163 @@ class _DMChatPageState extends State<_DMChatPageBody> {
                               onRetry: _load,
                             ),
                           )
-                        : NotificationListener<ScrollNotification>(
-                            onNotification: (n) {
-                              if (n.metrics.extentAfter < 80 &&
-                                  _hasMore &&
-                                  !_loadingMore &&
-                                  !_loading &&
-                                  !_refreshing &&
-                                  _loadMoreError == null) {
-                                unawaited(_loadMore());
-                              }
-                              return false;
-                            },
-                            child: ListView.builder(
-                              controller: _scroll,
-                              reverse: true,
-                              physics: const AlwaysScrollableScrollPhysics(),
-                              padding: const EdgeInsets.all(12),
-                              itemCount: totalCount,
-                              itemBuilder: (_, i) {
-                                if (showTopLoader && i == _messages.length) {
-                                  return Center(
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          vertical: 8),
-                                      child: _loadingMore
-                                          ? const LkLoadingIndicator(
-                                              size: 20,
-                                              strokeWidth: 2,
-                                            )
-                                          : _loadMoreError != null
-                                              ? TextButton.icon(
-                                                  onPressed: _loadMore,
-                                                  icon: const Icon(
-                                                      Icons.refresh_rounded,
-                                                      size: 16),
-                                                  label: const Text(
-                                                      '加载更早记录失败，点击重试',
-                                                      style: TextStyle(
-                                                          fontSize: 12)),
-                                                )
-                                              : TextButton.icon(
-                                                  onPressed: _loadMore,
-                                                  icon: const Icon(
-                                                      Icons.history_rounded,
-                                                      size: 16),
-                                                  label: const Text('加载更早记录',
-                                                      style: TextStyle(
-                                                          fontSize: 12)),
-                                                ),
-                                    ),
-                                  );
-                                }
-                                  final actualIndex = _messages.length - 1 - i;
-                                  final m = _messages[actualIndex];
-                                  final mine = m.isMine(myUid);
-                                  return Align(
-                                    alignment: mine
-                                        ? Alignment.centerRight
-                                        : Alignment.centerLeft,
-                                    child: Container(
-                                      margin: const EdgeInsets.symmetric(
-                                          vertical: 4),
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 12, vertical: 8),
-                                      constraints: BoxConstraints(
-                                        maxWidth:
-                                            MediaQuery.sizeOf(context).width *
-                                                .82,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: mine
-                                            ? scheme.primaryContainer
-                                            : scheme.surfaceContainerHigh,
-                                        borderRadius: BorderRadius.only(
-                                          topLeft: const Radius.circular(20),
-                                          topRight: const Radius.circular(20),
-                                          bottomLeft:
-                                              Radius.circular(mine ? 20 : 4),
-                                          bottomRight:
-                                              Radius.circular(mine ? 4 : 20),
-                                        ),
-                                      ),
-                                      child: SelectableText(
-                                        m.content,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodyLarge
-                                            ?.copyWith(
-                                              color: mine
-                                                  ? scheme.onPrimaryContainer
-                                                  : scheme.onSurface,
+                        : _messages.isEmpty
+                            ? MotionRefreshIndicator(
+                                onRefresh: _load,
+                                child: const ScrollableStatus(
+                                  child: ContentStateView(
+                                    icon: Icons.chat_bubble_outline_rounded,
+                                    message: '暂无私信消息',
+                                  ),
+                                ),
+                              )
+                            : MotionRefreshIndicator(
+                                onRefresh: _load,
+                                child: NotificationListener<ScrollNotification>(
+                                  onNotification: (n) {
+                                    if (n.metrics.extentAfter < 80 &&
+                                        _hasMore &&
+                                        !_loadingMore &&
+                                        !_loading &&
+                                        !_refreshing &&
+                                        _loadMoreError == null) {
+                                      unawaited(_loadMore());
+                                    }
+                                    return false;
+                                  },
+                                  child: ListView.builder(
+                                    controller: _scroll,
+                                    reverse: true,
+                                    physics:
+                                        const AlwaysScrollableScrollPhysics(),
+                                    padding: const EdgeInsets.all(12),
+                                    itemCount: totalCount,
+                                    itemBuilder: (_, i) {
+                                      if (showTopLoader &&
+                                          i == _messages.length) {
+                                        return Center(
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                                vertical: 8),
+                                            child: _loadingMore
+                                                ? const LkLoadingIndicator(
+                                                    size: 20,
+                                                    strokeWidth: 2,
+                                                  )
+                                                : _loadMoreError != null
+                                                    ? TextButton.icon(
+                                                        onPressed: _loadMore,
+                                                        icon: const Icon(
+                                                            Icons
+                                                                .refresh_rounded,
+                                                            size: 16),
+                                                        label: const Text(
+                                                            '加载更早记录失败，点击重试',
+                                                            style: TextStyle(
+                                                                fontSize: 12)),
+                                                      )
+                                                    : TextButton.icon(
+                                                        onPressed: _loadMore,
+                                                        icon: const Icon(
+                                                            Icons
+                                                                .history_rounded,
+                                                            size: 16),
+                                                        label: const Text(
+                                                            '加载更早记录',
+                                                            style: TextStyle(
+                                                                fontSize: 12)),
+                                                      ),
+                                          ),
+                                        );
+                                      }
+                                      final actualIndex =
+                                          _messages.length - 1 - i;
+                                      final m = _messages[actualIndex];
+                                      final mine = m.isMine(myUid);
+                                      final bubbleStyle = Theme.of(context)
+                                          .textTheme
+                                          .bodyLarge
+                                          ?.copyWith(
+                                            color: mine
+                                                ? scheme.onPrimaryContainer
+                                                : scheme.onSurface,
+                                          );
+                                      final emojiUrls = YomiruEmojiCatalog.urls;
+                                      final hasEmoji = parseLkEmojiText(
+                                              m.content, emojiUrls)
+                                          .any((seg) => seg.isImage);
+                                      return Align(
+                                        alignment: mine
+                                            ? Alignment.centerRight
+                                            : Alignment.centerLeft,
+                                        child: Container(
+                                          margin: const EdgeInsets.symmetric(
+                                              vertical: 4),
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 8),
+                                          constraints: BoxConstraints(
+                                            maxWidth:
+                                                MediaQuery.sizeOf(context)
+                                                        .width *
+                                                    .82,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: mine
+                                                ? scheme.primaryContainer
+                                                : scheme.surfaceContainerHigh,
+                                            borderRadius: BorderRadius.only(
+                                              topLeft:
+                                                  const Radius.circular(20),
+                                              topRight:
+                                                  const Radius.circular(20),
+                                              bottomLeft: Radius.circular(
+                                                  mine ? 20 : 4),
+                                              bottomRight: Radius.circular(
+                                                  mine ? 4 : 20),
                                             ),
-                                      ),
-                                    ),
-                                  );
-                                },
+                                          ),
+                                          child: Column(
+                                            crossAxisAlignment: mine
+                                                ? CrossAxisAlignment.end
+                                                : CrossAxisAlignment.start,
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              hasEmoji
+                                                  ? LkEmojiText(
+                                                      text: m.content,
+                                                      emojiUrls: emojiUrls,
+                                                      style: bubbleStyle,
+                                                    )
+                                                  : SelectableText(
+                                                      m.content,
+                                                      style: bubbleStyle,
+                                                    ),
+                                              if (m.time.trim().isNotEmpty) ...[
+                                                const SizedBox(height: 3),
+                                                Text(
+                                                  m.time.trim(),
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .labelSmall
+                                                      ?.copyWith(
+                                                        color: (mine
+                                                                ? scheme
+                                                                    .onPrimaryContainer
+                                                                : scheme
+                                                                    .onSurfaceVariant)
+                                                            .withValues(
+                                                                alpha: 0.7),
+                                                      ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
                               ),
-                            ),
                 if (_refreshing)
                   const Positioned(
                     top: 0,
@@ -421,13 +482,19 @@ class _DMChatPageState extends State<_DMChatPageBody> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                    shape: const StadiumBorder(),
-                    minimumSize: const Size(64, 42),
-                  ),
-                  onPressed: _sending ? null : _send,
-                  child: Text(_sending ? '发送中…' : '发送'),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _input,
+                  builder: (context, value, _) {
+                    final canSend = !_sending && value.text.trim().isNotEmpty;
+                    return FilledButton(
+                      style: FilledButton.styleFrom(
+                        shape: const StadiumBorder(),
+                        minimumSize: const Size(64, 42),
+                      ),
+                      onPressed: canSend ? _send : null,
+                      child: Text(_sending ? '发送中…' : '发送'),
+                    );
+                  },
                 ),
               ]),
             ),

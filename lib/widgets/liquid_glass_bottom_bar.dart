@@ -209,11 +209,13 @@ class LiquidGlassDestination {
   final IconData icon;
   final IconData selectedIcon;
   final String label;
+  final bool showBadge;
 
   const LiquidGlassDestination({
     required this.icon,
     required this.selectedIcon,
     required this.label,
+    this.showBadge = false,
   });
 }
 
@@ -946,8 +948,12 @@ class _LiquidGlassBottomBarState extends State<LiquidGlassBottomBar>
             ),
             child: Center(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(selected ? dest.selectedIcon : dest.icon,
-                    size: 19 * scale, color: color),
+                Badge(
+                  isLabelVisible: dest.showBadge,
+                  smallSize: 7,
+                  child: Icon(selected ? dest.selectedIcon : dest.icon,
+                      size: 19 * scale, color: color),
+                ),
                 SizedBox(height: 1.5 * scale),
                 Text(dest.label,
                     maxLines: 1,

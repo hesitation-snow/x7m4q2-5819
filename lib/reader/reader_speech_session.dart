@@ -170,7 +170,9 @@ class SpeechAudioCache {
     final file = File(
         '${(await _root()).path}/${path.substring('reader-cache:'.length)}');
     if (!await file.exists()) return null;
-    await file.setLastModified(DateTime.now());
+    try {
+      await file.setLastModified(DateTime.now());
+    } catch (_) {}
     return file;
   }
 
@@ -182,7 +184,9 @@ class SpeechAudioCache {
     final target = File('${root.path}/$relative');
     await target.parent.create(recursive: true);
     if (await target.exists()) {
-      await target.setLastModified(DateTime.now());
+      try {
+        await target.setLastModified(DateTime.now());
+      } catch (_) {}
       return target;
     }
     final baseName = relative.split('/').last.split('.').first;
@@ -227,8 +231,20 @@ class SpeechAudioCache {
   Future<void> _evict(Directory root) async {
     final files = <File>[];
     final tempPattern = RegExp(r'\.tmp(\.[^./\\]+)?$');
+    final staleCutoff = DateTime.now().subtract(const Duration(minutes: 10));
     await for (final e in root.list(recursive: true, followLinks: false)) {
-      if (e is File && !tempPattern.hasMatch(e.path)) files.add(e);
+      if (e is File) {
+        if (tempPattern.hasMatch(e.path)) {
+          try {
+            final s = await e.stat();
+            if (s.modified.isBefore(staleCutoff)) {
+              await e.delete();
+            }
+          } catch (_) {}
+        } else {
+          files.add(e);
+        }
+      }
     }
     final records = <(File, int, DateTime)>[];
     var total = 0;
@@ -295,6 +311,7 @@ class ReaderSpeechSession extends ChangeNotifier {
   Timer? _sleepTimer;
   Timer? _bufferingTimer;
   PlaybackSleepTimer _sleepMode = PlaybackSleepTimer.none;
+  DateTime? _sleepTimerExpiresAt;
   bool _paused = false;
   bool _stopped = true;
   bool _completed = false;
@@ -306,6 +323,7 @@ class ReaderSpeechSession extends ChangeNotifier {
   /// 当本章末尾满足自动续播条件时，由外部宿主提供是否接管及切换下一章的回调。
   bool Function()? canAutoAdvanceChapter;
   Future<bool> Function()? onChapterCompleted;
+  VoidCallback? onSleepTimerExpired;
 
   int get position => _position;
   int get segmentCount => _segments.length;
@@ -321,6 +339,7 @@ class ReaderSpeechSession extends ChangeNotifier {
   bool get isCompleted => _completed;
   String? get error => _error;
   PlaybackSleepTimer get sleepTimer => _sleepMode;
+  DateTime? get sleepTimerExpiresAt => _sleepTimerExpiresAt;
   Duration get segmentInterval => _gap;
   Uri? get artUri => _artUri;
 
@@ -529,7 +548,12 @@ class ReaderSpeechSession extends ChangeNotifier {
       _paused = false;
       _completed = true;
       _sleepTimer?.cancel();
+      final wasChapterEnd = _sleepMode == PlaybackSleepTimer.chapterEnd;
       _sleepMode = PlaybackSleepTimer.none;
+      _sleepTimerExpiresAt = null;
+      if (wasChapterEnd) {
+        onSleepTimerExpired?.call();
+      }
       try {
         await _controlStop(handler.stop);
       } catch (_) {}
@@ -665,6 +689,7 @@ class ReaderSpeechSession extends ChangeNotifier {
     _gapTimer?.cancel();
     _sleepTimer?.cancel();
     _sleepMode = PlaybackSleepTimer.none;
+    _sleepTimerExpiresAt = null;
     _stopped = true;
     _paused = false;
     _endLoading();
@@ -692,6 +717,7 @@ class ReaderSpeechSession extends ChangeNotifier {
     _endLoading();
     _gapTimer?.cancel();
     _sleepTimer?.cancel();
+    _sleepTimerExpiresAt = null;
     unawaited(_controlStop(handler.stop).catchError((Object _) {}));
     _notify();
   }
@@ -713,10 +739,20 @@ class ReaderSpeechSession extends ChangeNotifier {
       _ => 0,
     };
     if (minutes > 0) {
-      _sleepTimer = Timer(Duration(minutes: minutes), () {
+      final duration = Duration(minutes: minutes);
+      _sleepTimerExpiresAt = DateTime.now().add(duration);
+      _sleepTimer = Timer(duration, () {
         _sleepMode = PlaybackSleepTimer.none;
-        if (!_disposed) unawaited(pause());
+        _sleepTimerExpiresAt = null;
+        onSleepTimerExpired?.call();
+        if (!_disposed && !_paused && !_stopped) {
+          unawaited(pause());
+        } else {
+          _notify();
+        }
       });
+    } else {
+      _sleepTimerExpiresAt = null;
     }
     _notify();
   }
@@ -728,10 +764,12 @@ class ReaderSpeechSession extends ChangeNotifier {
     _disposed = true;
     canAutoAdvanceChapter = null;
     onChapterCompleted = null;
+    onSleepTimerExpired = null;
     ++_generation;
     ++_utterance;
     _gapTimer?.cancel();
     _sleepTimer?.cancel();
+    _sleepTimerExpiresAt = null;
     _bufferingTimer?.cancel();
     _bufferingTimer = null;
     super.dispose();

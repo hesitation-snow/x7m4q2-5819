@@ -11,6 +11,7 @@ import '../widgets/safe_sliver_masonry_grid.dart';
 
 import '../api/lk_api.dart';
 import '../api/lk_client.dart';
+import '../api/medal_catalog.dart';
 import '../api/models.dart';
 import '../api/pagination.dart';
 import '../api/store.dart';
@@ -837,7 +838,8 @@ class _DynamicPageState extends State<DynamicPage> {
     return (media.width / media.height).clamp(0.65, 1.8).toDouble();
   }
 
-  Widget _mediaTile(LKDynamicMedia media, {double? width, double? height}) {
+  Widget _mediaTile(LKDynamicMedia media, List<String> galleryUrls,
+      {double? width, double? height}) {
     if (media.url.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final isDataSaver = LKStore.dataSaverMode.value;
@@ -887,7 +889,9 @@ class _DynamicPageState extends State<DynamicPage> {
     return GestureDetector(
       onTap: () => Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => MediaViewerPage(url: media.url)),
+        MaterialPageRoute(
+            builder: (_) =>
+                MediaViewerPage(url: media.url, urls: galleryUrls)),
       ),
       child: image,
     );
@@ -896,6 +900,7 @@ class _DynamicPageState extends State<DynamicPage> {
   Widget _mediaGallery(List<LKDynamicMedia> media) {
     final visible = media.where((item) => item.url.isNotEmpty).toList();
     if (visible.isEmpty) return const SizedBox.shrink();
+    final galleryUrls = visible.map((item) => item.url).toList(growable: false);
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: LayoutBuilder(
@@ -905,7 +910,7 @@ class _DynamicPageState extends State<DynamicPage> {
             final height = (constraints.maxWidth / _previewRatio(item))
                 .clamp(140.0, 280.0)
                 .toDouble();
-            return _mediaTile(item,
+            return _mediaTile(item, galleryUrls,
                 width: constraints.maxWidth, height: height);
           }
           final size = ((constraints.maxWidth - 12) / 3)
@@ -915,7 +920,8 @@ class _DynamicPageState extends State<DynamicPage> {
             spacing: 6,
             runSpacing: 6,
             children: visible
-                .map((item) => _mediaTile(item, width: size, height: size))
+                .map((item) =>
+                    _mediaTile(item, galleryUrls, width: size, height: size))
                 .toList(),
           );
         },
@@ -1153,41 +1159,55 @@ class _DynamicPageState extends State<DynamicPage> {
                                                                   ? '用户 ${d.authorUid}'
                                                                   : d.nickname,
                                                               style: TextStyle(
-                                                                  color: Colors
-                                                                      .indigo
-                                                                      .shade400,
+                                                                  color: Theme.of(
+                                                                          context)
+                                                                      .colorScheme
+                                                                      .primary,
                                                                   fontSize:
                                                                       13)),
                                                         ),
                                                         ...medals
                                                             .take(5)
-                                                            .map(
-                                                                (medal) =>
-                                                                    Tooltip(
-                                                                      message: medal
-                                                                          .name,
-                                                                      child:
-                                                                          GestureDetector(
-                                                                        onTap: () => showFloatingPrompt(
-                                                                            context,
-                                                                            medal.name.isEmpty
-                                                                                ? '未知勋章'
-                                                                                : medal.name),
-                                                                        child:
-                                                                            CircleAvatar(
-                                                                          radius:
-                                                                              10,
-                                                                          backgroundColor: Theme.of(context)
-                                                                              .colorScheme
-                                                                              .surfaceContainerHighest,
-                                                                          backgroundImage:
-                                                                              YomiruMedalCache.providerOrNull(medal.image),
-                                                                          child: YomiruMedalCache.providerOrNull(medal.image) == null
-                                                                              ? const Icon(Icons.military_tech, size: 10)
-                                                                              : null,
-                                                                        ),
-                                                                      ),
-                                                                    )),
+                                                            .map((medal) {
+                                                          final imageProvider =
+                                                              YomiruMedalCache
+                                                                  .providerOrNull(
+                                                                      normalizeMedalImageUrl(
+                                                                          medal
+                                                                              .image));
+                                                          return Tooltip(
+                                                            message: medal.name,
+                                                            child:
+                                                                GestureDetector(
+                                                              onTap: () =>
+                                                                  showFloatingPrompt(
+                                                                      context,
+                                                                      medal.name
+                                                                              .isEmpty
+                                                                          ? '未知勋章'
+                                                                          : medal
+                                                                              .name),
+                                                              child:
+                                                                  CircleAvatar(
+                                                                radius: 10,
+                                                                backgroundColor: Theme.of(
+                                                                        context)
+                                                                    .colorScheme
+                                                                    .surfaceContainerHighest,
+                                                                backgroundImage:
+                                                                    imageProvider,
+                                                                child: imageProvider ==
+                                                                        null
+                                                                    ? const Icon(
+                                                                        Icons
+                                                                            .military_tech,
+                                                                        size:
+                                                                            10)
+                                                                    : null,
+                                                              ),
+                                                            ),
+                                                          );
+                                                        }),
                                                         if (d.eventType
                                                             .isNotEmpty)
                                                           Container(
@@ -1330,15 +1350,108 @@ class _DynamicPageState extends State<DynamicPage> {
                                             _mediaGallery(d.media),
                                             const SizedBox(height: 6),
                                             Row(children: [
-                                              Text(
-                                                  '赞 ${d.likeCount} · 评论 ${d.commentCount}',
-                                                  style: TextStyle(
-                                                      fontSize: 12,
-                                                      color: Theme.of(context)
-                                                          .colorScheme
-                                                          .onSurfaceVariant)),
-                                              const Spacer(),
+                                              Expanded(
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Flexible(
+                                                      child: Text(
+                                                          '赞 ${d.likeCount} · 评论 ${d.commentCount}',
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style: TextStyle(
+                                                              fontSize: 12,
+                                                              color: Theme.of(
+                                                                      context)
+                                                                  .colorScheme
+                                                                  .onSurfaceVariant)),
+                                                    ),
+                                                    if (d.dynamicId > 0 &&
+                                                        LKClient.shared.session
+                                                            .isLoggedIn) ...[
+                                                      const SizedBox(width: 2),
+                                                      IconButton(
+                                                        tooltip: '点赞',
+                                                        visualDensity:
+                                                            VisualDensity
+                                                                .compact,
+                                                        style: IconButton
+                                                            .styleFrom(
+                                                          tapTargetSize:
+                                                              MaterialTapTargetSize
+                                                                  .shrinkWrap,
+                                                        ),
+                                                        padding:
+                                                            EdgeInsets.zero,
+                                                        constraints:
+                                                            const BoxConstraints(
+                                                                minWidth: 24,
+                                                                minHeight: 24),
+                                                        icon: Icon(
+                                                          (_likeActions[d
+                                                                      .dynamicId] ??
+                                                                  DynamicLikeState.resolve(
+                                                                      d,
+                                                                      _likeFallback,
+                                                                      authenticated: LKClient
+                                                                              .shared
+                                                                              .session
+                                                                              .isLoggedIn &&
+                                                                          !_showingCachedFeed))
+                                                              ? Icons
+                                                                  .thumb_up_rounded
+                                                              : Icons
+                                                                  .thumb_up_outlined,
+                                                          size: 15,
+                                                          color: (_likeActions[d
+                                                                      .dynamicId] ??
+                                                                  DynamicLikeState.resolve(
+                                                                      d,
+                                                                      _likeFallback,
+                                                                      authenticated: LKClient
+                                                                              .shared
+                                                                              .session
+                                                                              .isLoggedIn &&
+                                                                          !_showingCachedFeed))
+                                                              ? Theme.of(
+                                                                      context)
+                                                                  .colorScheme
+                                                                  .primary
+                                                              : Theme.of(
+                                                                      context)
+                                                                  .colorScheme
+                                                                  .onSurfaceVariant,
+                                                        ),
+                                                        onPressed: () {
+                                                          final liked = _likeActions[
+                                                                  d.dynamicId] ??
+                                                              DynamicLikeState.resolve(
+                                                                  d,
+                                                                  _likeFallback,
+                                                                  authenticated: LKClient
+                                                                          .shared
+                                                                          .session
+                                                                          .isLoggedIn &&
+                                                                      !_showingCachedFeed);
+                                                          unawaited(
+                                                              _performDynamicLikeToggle(
+                                                            d,
+                                                            liked: liked,
+                                                            revision: LKClient
+                                                                .sessionRev
+                                                                .value,
+                                                          ));
+                                                        },
+                                                      ),
+                                                    ],
+                                                  ],
+                                                ),
+                                              ),
+                                              const SizedBox(width: 4),
                                               Text(_shortTime(d.time),
+                                                  maxLines: 1,
                                                   style: TextStyle(
                                                       fontSize: 12,
                                                       color: Theme.of(context)
@@ -1580,6 +1693,50 @@ class _DynamicPageState extends State<DynamicPage> {
     }
   }
 
+  Future<void> _performDynamicLikeToggle(
+    LKDynamicItem d, {
+    required bool liked,
+    required int revision,
+  }) async {
+    if (d.dynamicId <= 0 ||
+        revision != LKClient.sessionRev.value ||
+        !_likePending.add(d.dynamicId)) {
+      return;
+    }
+    final uid = LKClient.shared.session.uid;
+    try {
+      await LKApi.toggleDynamicLike(d.dynamicId, !liked);
+      if (revision != LKClient.sessionRev.value ||
+          uid != LKClient.shared.session.uid) {
+        return;
+      }
+      if (mounted) {
+        setState(() {
+          _likeFallback[d.dynamicId] = !liked;
+          _likeActions[d.dynamicId] = !liked;
+          _applyLocalDynamicLike(
+            d.dynamicId,
+            !liked,
+            previousLiked: liked,
+          );
+        });
+      }
+      try {
+        await DynamicLikeState.save(uid, d.dynamicId, !liked);
+      } catch (_) {
+        // The server action succeeded; retain the in-memory state.
+      }
+    } catch (_) {
+      if (mounted && revision == LKClient.sessionRev.value) {
+        showLkError(context, '点赞操作失败，请重试');
+      }
+    } finally {
+      if (revision == LKClient.sessionRev.value) {
+        _likePending.remove(d.dynamicId);
+      }
+    }
+  }
+
   void _actions(LKDynamicItem d) {
     if (d.dynamicId <= 0) return;
     final loggedIn = LKClient.shared.session.isLoggedIn;
@@ -1642,44 +1799,11 @@ class _DynamicPageState extends State<DynamicPage> {
                       ? null
                       : () async {
                           Navigator.pop(sheetContext);
-                          if (revision != LKClient.sessionRev.value ||
-                              !_likePending.add(d.dynamicId)) {
-                            return;
-                          }
-                          final uid = LKClient.shared.session.uid;
-                          try {
-                            await LKApi.toggleDynamicLike(d.dynamicId, !liked);
-                            if (revision != LKClient.sessionRev.value ||
-                                uid != LKClient.shared.session.uid) {
-                              return;
-                            }
-                            if (mounted) {
-                              setState(() {
-                                _likeFallback[d.dynamicId] = !liked;
-                                _likeActions[d.dynamicId] = !liked;
-                                _applyLocalDynamicLike(
-                                  d.dynamicId,
-                                  !liked,
-                                  previousLiked: liked,
-                                );
-                              });
-                            }
-                            try {
-                              await DynamicLikeState.save(
-                                  uid, d.dynamicId, !liked);
-                            } catch (_) {
-                              // The server action succeeded; retain the in-memory state.
-                            }
-                          } catch (_) {
-                            if (mounted &&
-                                revision == LKClient.sessionRev.value) {
-                              showLkError(context, '点赞操作失败，请重试');
-                            }
-                          } finally {
-                            if (revision == LKClient.sessionRev.value) {
-                              _likePending.remove(d.dynamicId);
-                            }
-                          }
+                          await _performDynamicLikeToggle(
+                            d,
+                            liked: liked,
+                            revision: revision,
+                          );
                         },
                 ),
                 M3OptionTile(

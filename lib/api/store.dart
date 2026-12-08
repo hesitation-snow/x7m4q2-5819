@@ -596,6 +596,7 @@ class LKStore {
     if (cacheUid <= 0) return;
     await p.remove(_profileCacheKey(cacheUid));
     await p.remove(_medalCacheKey(cacheUid));
+    await p.remove(_taskMedalCacheKey(cacheUid));
     await p.remove('welfare_home_cache_v1_$cacheUid');
     final accountPageCaches = p
         .getKeys()
@@ -822,6 +823,7 @@ class LKStore {
             key.startsWith('section_latest_') ||
             key.startsWith('my_profile_cache_') ||
             key.startsWith('my_medals_cache_') ||
+            key.startsWith('my_task_medals_cache_') ||
             key.startsWith('welfare_home_cache_v1_') ||
             key.startsWith('medal_shop_cache_v1_') ||
             key.startsWith(_pageCachePrefix))
@@ -835,10 +837,12 @@ class LKStore {
       final prefs = await SharedPreferences.getInstance();
       final keys = prefs.getKeys().where((key) =>
           key == _globalMedalsKey ||
+          key == _verifiedNoBraveKey ||
           key.startsWith('home_recommend_v2') ||
           key.startsWith('section_latest_') ||
           key.startsWith('my_profile_cache_') ||
           key.startsWith('my_medals_cache_') ||
+          key.startsWith('my_task_medals_cache_') ||
           key.startsWith('welfare_home_cache_v1_') ||
           key.startsWith('medal_shop_cache_v1_') ||
           key.startsWith(_pageCachePrefix));
@@ -854,6 +858,7 @@ class LKStore {
   }
 
   static String _medalCacheKey(int uid) => 'my_medals_cache_$uid';
+  static String _taskMedalCacheKey(int uid) => 'my_task_medals_cache_$uid';
   static String _profileCacheKey(int uid) => 'my_profile_cache_$uid';
   static const _globalMedalsKey = 'global_user_medals_cache_v1';
   static const _pageCachePrefix = 'page_cache_v1_';
@@ -1026,6 +1031,7 @@ class LKStore {
                     'name': medal.name,
                     'image': medal.image,
                     'equipped': medal.equipped,
+                    'is_task': medal.isTask,
                   })
               .toList(growable: false),
         },
@@ -1180,12 +1186,12 @@ class LKStore {
       'bookshelf_count': profile.bookshelfCount,
       'history_count': profile.historyCount,
       'medals': profile.medals
-          .take(5)
           .map((medal) => {
                 'medal_id': medal.medalId,
                 'name': medal.name,
                 'image': medal.image,
                 'equipped': medal.equipped,
+                'is_task': medal.isTask,
               })
           .toList(),
     };
@@ -1225,6 +1231,7 @@ class LKStore {
               'name': medal.name,
               'image': medal.image,
               'equipped': medal.equipped,
+              'is_task': medal.isTask,
             })
         .toList();
     final generation = _sessionGeneration;
@@ -1244,6 +1251,53 @@ class LKStore {
         return;
       }
       await cacheGlobalMedals({uid: medals});
+    });
+  }
+
+  /// 读取当前账号已缓存的任务勋章匹配集；若无则尝试从勋章商城磁盘快照提取。
+  static Future<TaskMedalMatcher?> cachedTaskMedalMatcher(int uid) async {
+    if (uid <= 0) return null;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_taskMedalCacheKey(uid));
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          return TaskMedalMatcher.fromJson(Map<String, dynamic>.from(decoded));
+        }
+      } catch (_) {}
+    }
+    for (final suffix in const ['default', 'all']) {
+      final shopRaw = prefs.getString('medal_shop_cache_v1_${uid}_$suffix');
+      if (shopRaw == null || shopRaw.isEmpty) continue;
+      try {
+        final decoded = jsonDecode(shopRaw);
+        if (decoded is Map) {
+          final extracted =
+              extractTaskMedalMatcherOrNull(Map<String, dynamic>.from(decoded));
+          if (extracted != null) return extracted;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static Future<void> cacheTaskMedalMatcher(int uid, TaskMedalMatcher matcher,
+      {bool Function()? isCurrent}) async {
+    if (uid <= 0 || (isCurrent != null && !isCurrent())) return;
+    final data = matcher.toJson();
+    final generation = _sessionGeneration;
+    await _queueSessionWrite(() async {
+      if (generation != _sessionGeneration ||
+          (isCurrent != null && !isCurrent())) {
+        return;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      if (generation != _sessionGeneration ||
+          (isCurrent != null && !isCurrent())) {
+        return;
+      }
+      await prefs.setString(_taskMedalCacheKey(uid), jsonEncode(data));
     });
   }
 
@@ -1347,6 +1401,7 @@ class LKStore {
                   'name': medal.name,
                   'image': medal.image,
                   'equipped': medal.equipped,
+                  'is_task': medal.isTask,
                 })
             .toList(),
     };
@@ -1364,6 +1419,66 @@ class LKStore {
         'dark' => ThemeMode.dark,
         _ => ThemeMode.system,
       };
+
+  static const _searchHistoryKey = 'search_history_v1';
+  static const _maxSearchHistory = 12;
+
+  static Future<List<String>> readSearchHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return List<String>.of(
+          prefs.getStringList(_searchHistoryKey) ?? const <String>[]);
+    } catch (_) {
+      return const <String>[];
+    }
+  }
+
+  static Future<List<String>> addSearchHistory(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return readSearchHistory();
+    final items = (await readSearchHistory())
+        .where((item) => item != trimmed)
+        .toList(growable: true)
+      ..insert(0, trimmed);
+    if (items.length > _maxSearchHistory) {
+      items.removeRange(_maxSearchHistory, items.length);
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_searchHistoryKey, items);
+    } catch (_) {}
+    return items;
+  }
+
+  static Future<void> clearSearchHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_searchHistoryKey);
+    } catch (_) {}
+  }
+
+  static const _shelfSortKey = 'shelf_sort_v1';
+  static const _shelfFilterKey = 'shelf_filter_v1';
+
+  static Future<({String? sort, String? filter})> readShelfSortFilter() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return (
+        sort: prefs.getString(_shelfSortKey),
+        filter: prefs.getString(_shelfFilterKey),
+      );
+    } catch (_) {
+      return (sort: null, filter: null);
+    }
+  }
+
+  static Future<void> saveShelfSortFilter(String sort, String filter) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_shelfSortKey, sort);
+      await prefs.setString(_shelfFilterKey, filter);
+    } catch (_) {}
+  }
 }
 
 /// 阅读器偏好(持久化)
@@ -1576,10 +1691,31 @@ class ReaderPrefs {
       LKStore.setGridColumnCount(v);
 
   /// 章节阅读位置(0~1 进度),用于重新打开时自动跳转到上次阅读处
+  static const String _posLruKey = 'r_pos_lru_v1';
+  static const int _maxStoredPositions = 500;
+
+  static Future<void> _recordPositionAccess(
+      SharedPreferences prefs, int chapterId) async {
+    if (chapterId <= 0) return;
+    final idStr = chapterId.toString();
+    final lru = List<String>.from(prefs.getStringList(_posLruKey) ?? const []);
+    lru.remove(idStr);
+    lru.add(idStr);
+    while (lru.length > _maxStoredPositions) {
+      final oldest = lru.removeAt(0);
+      await prefs.remove('r_pos_$oldest');
+      await prefs.remove('r_pos_v2_$oldest');
+    }
+    await prefs.setStringList(_posLruKey, lru);
+  }
+
   static Future<double> readPosFrac(int chapterId) async =>
       (await _p()).getDouble('r_pos_$chapterId') ?? 0;
-  static Future<void> setReadPosFrac(int chapterId, double frac) async =>
-      (await _p()).setDouble('r_pos_$chapterId', frac.clamp(0.0, 1.0));
+  static Future<void> setReadPosFrac(int chapterId, double frac) async {
+    final prefs = await _p();
+    await prefs.setDouble('r_pos_$chapterId', frac.clamp(0.0, 1.0));
+    await _recordPositionAccess(prefs, chapterId);
+  }
 
   /// 正文锚点位置。旧版只保存百分比，保留旧键作为兼容回退。
   static Future<ReadingPosition?> readPosition(int chapterId) async {
@@ -1594,8 +1730,99 @@ class ReaderPrefs {
 
   static Future<void> setPosition(
       int chapterId, ReadingPosition position) async {
-    await (await _p())
-        .setString('r_pos_v2_$chapterId', jsonEncode(position.toJson()));
+    final prefs = await _p();
+    await prefs.setString(
+        'r_pos_v2_$chapterId', jsonEncode(position.toJson()));
+    await _recordPositionAccess(prefs, chapterId);
+  }
+}
+
+/// 离线或退出时未能上报的云端阅读进度队列，按账号隔离与限量持久化，并在联网恢复后补发。
+class PendingHistorySyncStore {
+  static const int maxEntries = 50;
+
+  static String _key(int uid) => 'pending_history_sync_v1_$uid';
+
+  static Future<void> enqueue({
+    required int uid,
+    required int bookId,
+    required int volumeId,
+    required int chapterId,
+    required int progress,
+  }) async {
+    if (uid <= 0 || bookId <= 0 || chapterId <= 0) return;
+    final prefs = await SharedPreferences.getInstance();
+    final items = _decodeList(prefs.getString(_key(uid)));
+    items.removeWhere((item) => item['book_id'] == bookId);
+    items.add({
+      'book_id': bookId,
+      'volume_id': volumeId,
+      'chapter_id': chapterId,
+      'progress': progress.clamp(0, 100),
+      'updated_at': DateTime.now().millisecondsSinceEpoch,
+    });
+    while (items.length > maxEntries) {
+      items.removeAt(0);
+    }
+    await prefs.setString(_key(uid), jsonEncode(items));
+  }
+
+  static Future<void> flush(
+    int uid,
+    Future<void> Function(
+            int bookId, int volumeId, int chapterId, int progress)
+        submit,
+  ) async {
+    if (uid <= 0) return;
+    final prefs = await SharedPreferences.getInstance();
+    final key = _key(uid);
+    final items = _decodeList(prefs.getString(key));
+    if (items.isEmpty) return;
+    final remaining = <Map<String, int>>[];
+    for (final item in items) {
+      final bookId = item['book_id'] ?? 0;
+      final volumeId = item['volume_id'] ?? 0;
+      final chapterId = item['chapter_id'] ?? 0;
+      final progress = item['progress'] ?? 0;
+      if (bookId <= 0 || chapterId <= 0) continue;
+      try {
+        await submit(bookId, volumeId, chapterId, progress);
+      } catch (_) {
+        remaining.add(item);
+      }
+    }
+    if (remaining.isEmpty) {
+      await prefs.remove(key);
+    } else {
+      await prefs.setString(key, jsonEncode(remaining));
+    }
+  }
+
+  static List<Map<String, int>> _decodeList(String? raw) {
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      final out = <Map<String, int>>[];
+      for (final entry in decoded) {
+        if (entry is! Map) continue;
+        final bookId = (entry['book_id'] as num?)?.toInt() ?? 0;
+        final volumeId = (entry['volume_id'] as num?)?.toInt() ?? 0;
+        final chapterId = (entry['chapter_id'] as num?)?.toInt() ?? 0;
+        final progress = (entry['progress'] as num?)?.toInt() ?? 0;
+        if (bookId > 0 && chapterId > 0) {
+          out.add({
+            'book_id': bookId,
+            'volume_id': volumeId,
+            'chapter_id': chapterId,
+            'progress': progress,
+          });
+        }
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
   }
 }
 

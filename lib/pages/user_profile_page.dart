@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../api/lk_api.dart';
 import '../api/lk_client.dart';
+import '../api/medal_catalog.dart';
 import '../api/models.dart';
 import '../api/store.dart';
 import '../services/avatar_cache.dart';
@@ -20,6 +21,7 @@ import '../widgets/m3_menu_sheet.dart';
 import '../widgets/scrollable_status.dart';
 import 'book_detail_page.dart';
 import 'dm_chat_page.dart';
+import 'login_page.dart';
 import 'media_viewer_page.dart';
 import 'comments_page.dart';
 
@@ -392,10 +394,25 @@ class _UserProfilePageState extends State<UserProfilePage>
     return targetUid > 0 && targetUid != session.uid && !profile.isSelf;
   }
 
+  bool _signatureExpanded = false;
+
   Future<void> _toggleFollow() async {
     if (_followBusy) return;
     if (!LKClient.shared.session.isLoggedIn) {
-      showFloatingPrompt(context, '请先登录');
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: const Text('请先登录'),
+            action: SnackBarAction(
+              label: '去登录',
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const LoginPage()),
+              ),
+            ),
+          ),
+        );
       return;
     }
     final profile = _home?.profile;
@@ -432,7 +449,20 @@ class _UserProfilePageState extends State<UserProfilePage>
 
   void _openDm(LKPublicUserProfile profile) {
     if (!LKClient.shared.session.isLoggedIn) {
-      showFloatingPrompt(context, '请先登录');
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: const Text('请先登录'),
+            action: SnackBarAction(
+              label: '去登录',
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const LoginPage()),
+              ),
+            ),
+          ),
+        );
       return;
     }
     final targetUid = profile.uid > 0 ? profile.uid : widget.uid;
@@ -538,14 +568,23 @@ class _UserProfilePageState extends State<UserProfilePage>
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                CircleAvatar(
-                  radius: 32,
-                  backgroundColor: scheme.surfaceContainerHighest,
-                  backgroundImage: YomiruAvatarCache.providerOrNull(avatar),
-                  child: YomiruAvatarCache.providerOrNull(avatar) == null
-                      ? Icon(Icons.person,
-                          size: 32, color: scheme.onSurfaceVariant)
-                      : null,
+                GestureDetector(
+                  onTap: avatar.isEmpty
+                      ? null
+                      : () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                                builder: (_) => MediaViewerPage(url: avatar)),
+                          ),
+                  child: CircleAvatar(
+                    radius: 32,
+                    backgroundColor: scheme.surfaceContainerHighest,
+                    backgroundImage: YomiruAvatarCache.providerOrNull(avatar),
+                    child: YomiruAvatarCache.providerOrNull(avatar) == null
+                        ? Icon(Icons.person,
+                            size: 32, color: scheme.onSurfaceVariant)
+                        : null,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -562,8 +601,18 @@ class _UserProfilePageState extends State<UserProfilePage>
                             fontWeight: FontWeight.bold),
                       ),
                       const SizedBox(height: 4),
-                      Text('UID: ${profile.uid > 0 ? profile.uid : widget.uid}',
-                          style: TextStyle(color: scheme.onSurfaceVariant)),
+                      GestureDetector(
+                        onTap: () {
+                          final displayUid =
+                              profile.uid > 0 ? profile.uid : widget.uid;
+                          Clipboard.setData(
+                              ClipboardData(text: '$displayUid'));
+                          showFloatingPrompt(context, '已复制 UID');
+                        },
+                        child: Text(
+                            'UID: ${profile.uid > 0 ? profile.uid : widget.uid}',
+                            style: TextStyle(color: scheme.onSurfaceVariant)),
+                      ),
                     ],
                   ),
                 ),
@@ -620,25 +669,30 @@ class _UserProfilePageState extends State<UserProfilePage>
                     ],
                     for (final medal in medals) ...[
                       const SizedBox(width: 6),
-                      Tooltip(
-                        message: medal.name,
-                        child: GestureDetector(
-                          onTap: () => _showMedalName(medal.name),
-                          child: CircleAvatar(
-                            radius: 16,
-                            backgroundColor: scheme.surfaceContainerHighest,
-                            backgroundImage:
-                                YomiruMedalCache.providerOrNull(medal.image),
-                            child:
-                                YomiruMedalCache.providerOrNull(medal.image) ==
-                                        null
+                      Builder(builder: (_) {
+                        final imageProvider = YomiruMedalCache.providerOrNull(
+                            normalizeMedalImageUrl(medal.image));
+                        return Tooltip(
+                          message: medal.name,
+                          child: Semantics(
+                            button: true,
+                            label: medal.name.isEmpty ? '勋章' : medal.name,
+                            child: GestureDetector(
+                              onTap: () => _showMedalName(medal.name),
+                              child: CircleAvatar(
+                                radius: 16,
+                                backgroundColor: scheme.surfaceContainerHighest,
+                                backgroundImage: imageProvider,
+                                child: imageProvider == null
                                     ? Icon(Icons.military_tech,
                                         size: 18,
                                         color: scheme.onSurfaceVariant)
                                     : null,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      }),
                     ],
                   ],
                 ),
@@ -646,17 +700,24 @@ class _UserProfilePageState extends State<UserProfilePage>
             ),
             if (profile.signature.isNotEmpty) ...[
               const SizedBox(height: 12),
-              Text(profile.signature,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: scheme.onSurfaceVariant)),
+              GestureDetector(
+                onTap: () =>
+                    setState(() => _signatureExpanded = !_signatureExpanded),
+                child: Text(profile.signature,
+                    maxLines: _signatureExpanded ? null : 2,
+                    overflow: _signatureExpanded
+                        ? TextOverflow.visible
+                        : TextOverflow.ellipsis,
+                    style: TextStyle(color: scheme.onSurfaceVariant)),
+              ),
             ],
             const SizedBox(height: 12),
             Row(
               children: [
                 _stat('粉丝', _followersCount),
                 _stat('关注', profile.followingCount),
-                _stat('发布', profile.postCount),
+                _stat('发布', profile.postCount,
+                    onTap: () => _tabs.animateTo(0)),
               ],
             ),
           ],
@@ -681,19 +742,26 @@ class _UserProfilePageState extends State<UserProfilePage>
                 fontSize: 12)),
       );
 
-  Widget _stat(String label, int value) => Expanded(
-        child: Column(
-          children: [
-            Text('$value',
-                style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurface,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold)),
-            const SizedBox(height: 2),
-            Text(label,
-                style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
-          ],
+  Widget _stat(String label, int value, {VoidCallback? onTap}) => Expanded(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Column(
+              children: [
+                Text('$value',
+                    style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurface,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold)),
+                const SizedBox(height: 2),
+                Text(label,
+                    style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant)),
+              ],
+            ),
+          ),
         ),
       );
 
@@ -813,29 +881,28 @@ class _UserProfilePageState extends State<UserProfilePage>
                                   fontSize: 13),
                             ),
                           ),
-                          ...medals.take(5).map(
-                                (medal) => Tooltip(
-                                  message: medal.name,
-                                  child: GestureDetector(
-                                    onTap: () => _showMedalName(medal.name),
-                                    child: CircleAvatar(
-                                      radius: 10,
-                                      backgroundColor: Theme.of(context)
-                                          .colorScheme
-                                          .surfaceContainerHighest,
-                                      backgroundImage:
-                                          YomiruMedalCache.providerOrNull(
-                                              medal.image),
-                                      child: YomiruMedalCache.providerOrNull(
-                                                  medal.image) ==
-                                              null
-                                          ? const Icon(Icons.military_tech,
-                                              size: 12)
-                                          : null,
-                                    ),
-                                  ),
+                          ...medals.take(5).map((medal) {
+                            final imageProvider =
+                                YomiruMedalCache.providerOrNull(
+                                    normalizeMedalImageUrl(medal.image));
+                            return Tooltip(
+                              message: medal.name,
+                              child: GestureDetector(
+                                onTap: () => _showMedalName(medal.name),
+                                child: CircleAvatar(
+                                  radius: 10,
+                                  backgroundColor: Theme.of(context)
+                                      .colorScheme
+                                      .surfaceContainerHighest,
+                                  backgroundImage: imageProvider,
+                                  child: imageProvider == null
+                                      ? const Icon(Icons.military_tech,
+                                          size: 12)
+                                      : null,
                                 ),
                               ),
+                            );
+                          }),
                           if (item.eventType.isNotEmpty)
                             _eventChip(_eventLabel(item.eventType)),
                         ],
@@ -1138,6 +1205,7 @@ class _UserProfilePageState extends State<UserProfilePage>
   Widget _mediaGallery(List<LKDynamicMedia> media) {
     final visible = media.where((item) => item.url.isNotEmpty).toList();
     if (visible.isEmpty) return const SizedBox.shrink();
+    final galleryUrls = visible.map((item) => item.url).toList(growable: false);
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: LayoutBuilder(
@@ -1149,7 +1217,8 @@ class _UserProfilePageState extends State<UserProfilePage>
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(
-                    builder: (_) => MediaViewerPage(url: item.url)),
+                    builder: (_) => MediaViewerPage(
+                        url: item.url, urls: galleryUrls)),
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(9),

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../api/lk_api.dart';
 import '../api/lk_client.dart';
+import '../api/medal_catalog.dart';
 import '../api/models.dart';
 import '../api/store.dart';
 import '../services/avatar_cache.dart';
@@ -72,11 +73,16 @@ class _MedalCenterPageState extends State<_MedalCenterPageBody> {
     );
   }
 
-  String _imageUrl(String value) {
-    final image = value.trim();
-    if (image.startsWith('http')) return image;
-    if (image.startsWith('/')) return 'https://api.lightnovel.fun$image';
-    return image;
+  String _imageUrl(String value) => normalizeMedalImageUrl(value);
+
+  Future<void> _openMedalShop() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const MedalShopPage()),
+    );
+    if (mounted && _session.isCurrent) {
+      unawaited(_load());
+    }
   }
 
   Future<void> _load() async {
@@ -190,10 +196,7 @@ class _MedalCenterPageState extends State<_MedalCenterPageBody> {
           IconButton(
             tooltip: '勋章商城',
             icon: const Icon(Icons.storefront_outlined),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const MedalShopPage()),
-            ),
+            onPressed: _openMedalShop,
           ),
         ],
       ),
@@ -208,7 +211,20 @@ class _MedalCenterPageState extends State<_MedalCenterPageBody> {
                     MotionRefreshIndicator(
                       onRefresh: _load,
                       child: _medals.isEmpty
-                          ? const ScrollableStatus(child: Text('暂无已拥有勋章'))
+                          ? ScrollableStatus(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Text('暂无已拥有勋章'),
+                                  const SizedBox(height: 12),
+                                  FilledButton.tonalIcon(
+                                    onPressed: _openMedalShop,
+                                    icon: const Icon(Icons.storefront_outlined),
+                                    label: const Text('前往勋章商城'),
+                                  ),
+                                ],
+                              ),
+                            )
                           : GridView.builder(
                               physics: const AlwaysScrollableScrollPhysics(),
                               padding: EdgeInsets.fromLTRB(12, 12, 12,
@@ -276,15 +292,19 @@ class _MedalCenterPageState extends State<_MedalCenterPageBody> {
             SizedBox(
               width: double.infinity,
               height: 40,
-              child: OutlinedButton(
-                onPressed:
-                    medal.medalId <= 0 || busy ? null : () => _toggle(medal),
-                child: Text(busy
-                    ? '处理中'
-                    : medal.equipped
-                        ? '取下'
-                        : '佩戴'),
-              ),
+              child: medal.equipped
+                  ? FilledButton.tonal(
+                      onPressed: medal.medalId <= 0 || busy
+                          ? null
+                          : () => _toggle(medal),
+                      child: Text(busy ? '处理中' : '已佩戴 · 取下'),
+                    )
+                  : OutlinedButton(
+                      onPressed: medal.medalId <= 0 || busy
+                          ? null
+                          : () => _toggle(medal),
+                      child: Text(busy ? '处理中' : '佩戴'),
+                    ),
             ),
           ],
         ),

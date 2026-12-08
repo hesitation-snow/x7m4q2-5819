@@ -53,6 +53,7 @@ import 'comments_page.dart';
 import 'media_viewer_page.dart';
 import 'reader_catalog_sheet.dart';
 import '../services/illustration_cache.dart';
+import '../services/illustration_identity.dart';
 import '../services/app_motion.dart';
 import '../reader/reader_indent.dart';
 import '../services/reader_volume_keys.dart';
@@ -242,6 +243,12 @@ class _ReaderPageState extends State<ReaderPage>
   String? _loadError;
   bool _accessRestricted = false;
   bool _cachedRefreshFailed = false;
+  bool _isUserInteracting = false;
+  Timer? _userInteractionSettleTimer;
+  LKChapterDetail? _pendingRefreshDetail;
+  int _pendingRefreshSerial = -1;
+  int? _pendingRefreshCacheOwnerUid;
+  int _pendingRefreshCacheGeneration = -1;
   Size? _lastViewport;
   ReaderPaginationKey? _builtPagedKey;
   double? _lastTextScale;
@@ -428,12 +435,12 @@ class _ReaderPageState extends State<ReaderPage>
     if (enable && !_holdingWakelock) {
       _holdingWakelock = true;
       _activeWakelockOwners++;
-      WakelockPlus.enable();
+      unawaited(WakelockPlus.enable().catchError((_) {}));
     } else if (!enable && _holdingWakelock) {
       _holdingWakelock = false;
       if (_activeWakelockOwners > 0) _activeWakelockOwners--;
       if (_activeWakelockOwners == 0) {
-        WakelockPlus.disable();
+        unawaited(WakelockPlus.disable().catchError((_) {}));
       }
     }
   }
@@ -531,6 +538,7 @@ class _ReaderPageState extends State<ReaderPage>
         isEligible: () =>
             mounted &&
             _volumeTurn &&
+            !_isListeningActive &&
             _readerForeground &&
             !_loading &&
             _loadError == null &&
@@ -776,12 +784,10 @@ class _ReaderPageState extends State<ReaderPage>
         baseStyle: _bodyTextStyle,
         linkColor: _linkColor,
         backgroundColor: _bgColor,
-        onLinkTap: _paged
-            ? null
-            : (url) {
-                _suppressNextTextTap = true;
-                _openLink(url);
-              },
+        onLinkTap: (url) {
+          _suppressNextTextTap = true;
+          _openLink(url);
+        },
         onFootnoteTap: _showFootnote,
         recognizers: recognizers,
         forMeasurement: false,
@@ -1115,6 +1121,8 @@ class _ReaderPageState extends State<ReaderPage>
       if (aspectUpdated) {
         _scrollLayouts.clear();
         _scrollLayoutIndexKey = '';
+        _pageLayouts.clear();
+        _pagedKey = null;
       }
       if (updated && mounted) {
         setState(() {});
@@ -1502,6 +1510,7 @@ class _ReaderPageState extends State<ReaderPage>
     }
     WidgetsBinding.instance.removeObserver(this);
     _positionPersistTimer?.cancel();
+    _userInteractionSettleTimer?.cancel();
     _savePos();
     _sc.dispose();
     _clearAnchorPainter();
@@ -1540,6 +1549,9 @@ class _ReaderPageState extends State<ReaderPage>
     switch (state) {
       case AppLifecycleState.resumed:
         _applyImmersive();
+        if (_observedRoute?.isCurrent != false) {
+          _syncWakelock(_keepOn);
+        }
         LKReadingSession.shared.resume();
         _startReadingReportTimer();
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1548,9 +1560,14 @@ class _ReaderPageState extends State<ReaderPage>
       case AppLifecycleState.inactive:
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
+        _syncWakelock(false);
         LKReadingSession.shared.pause();
         unawaited(_reportReadingProgress(force: true));
+        if (state == AppLifecycleState.paused) {
+          unawaited(_syncCloudHistory());
+        }
       case AppLifecycleState.hidden:
+        _syncWakelock(false);
         LKReadingSession.shared.pause();
         unawaited(_reportReadingProgress(force: true));
     }
@@ -1633,12 +1650,38 @@ class _ReaderPageState extends State<ReaderPage>
     await _exitReader(result);
   }
 
+  Future<void> _syncCloudHistory({bool flushPending = false}) async {
+    final uid = LKClient.shared.session.uid;
+    if (!LKClient.shared.session.isLoggedIn || uid <= 0) return;
+    if (_locked && !_unlocked) return;
+    if (_detail == null) return;
+    final bookId = widget.bookId;
+    final volumeId = _effectiveVolumeId;
+    final chapterId = widget.chapterId;
+    final progress = (_progress * 100).round().clamp(0, 100);
+    try {
+      await LKApi.saveHistory(bookId, volumeId, chapterId, progress);
+      if (flushPending) {
+        await PendingHistorySyncStore.flush(uid, LKApi.saveHistory);
+      }
+    } catch (_) {
+      await PendingHistorySyncStore.enqueue(
+        uid: uid,
+        bookId: bookId,
+        volumeId: volumeId,
+        chapterId: chapterId,
+        progress: progress,
+      );
+    }
+  }
+
   Future<void> _exitReader(Object? result) async {
     if (_exitInFlight || ModalRoute.of(context)?.isCurrent != true) return;
     _exitInFlight = true;
     _resetExitConfirmation();
     final route = ModalRoute.of(context);
     _savePos();
+    unawaited(_syncCloudHistory());
     unawaited(_finishReadingSession());
     if (!mounted) return;
     if (route?.isCurrent == true) {
@@ -1693,7 +1736,15 @@ class _ReaderPageState extends State<ReaderPage>
 
   void _applyTypography(ReaderTypography t,
       {bool persist = true, double? fontSize}) {
-    if (_typography == t && (fontSize == null || fontSize == _fontSize)) return;
+    final changed =
+        _typography != t || (fontSize != null && fontSize != _fontSize);
+    if (!changed) {
+      if (persist) {
+        ReaderPrefs.saveTypography(t);
+        if (fontSize != null) ReaderPrefs.setFontSize(fontSize);
+      }
+      return;
+    }
     final transitionId = _positionController.beginTransition();
     final anchor = _paged
         ? (_pendingPagedAnchor ??
@@ -1866,12 +1917,14 @@ class _ReaderPageState extends State<ReaderPage>
   @override
   void didPushNext() {
     _resetExitConfirmation();
+    _syncWakelock(false);
     _syncVolumeKeys();
   }
 
   @override
   void didPopNext() {
     _resetExitConfirmation();
+    _syncWakelock(_keepOn);
     _syncVolumeKeys();
     _applyImmersive();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1941,6 +1994,7 @@ class _ReaderPageState extends State<ReaderPage>
       _loadError = null;
       _accessRestricted = false;
       _cachedRefreshFailed = false;
+      _pendingRefreshDetail = null;
     });
     final cacheOwnerUid = _readerCacheOwnerUid;
     final cacheGeneration = ReaderContentCache.generation;
@@ -2024,70 +2078,70 @@ class _ReaderPageState extends State<ReaderPage>
         return;
       }
       final old = _detail;
-      final activeSpeechBlock = _speechSession?.currentSegment?.blockIndex ??
-          _ttsController.currentSegment?.blockIndex;
-      final shouldResumeSpeech = !initialLoad &&
-          (_speechStarting ||
-              (_speechSession != null &&
-                  !_speechSession!.isStopped &&
-                  !_speechSession!.isPaused) ||
-              (_speechSession == null &&
-                  _ttsController.status == TtsPlaybackStatus.playing));
-      if (old == null || !old.hasSameContent(d)) {
-        // 首次在线加载恢复上次进度;缓存刷新时不打断用户当前阅读位置。
-        await _renderDetail(d,
-            restore: restore,
-            restorePosition: initialLoad && old == null,
-            savedPosition:
-                (initialLoad && old == null ? _backgroundListeningAnchor() : null) ??
-                    savedPosition);
-      } else {
-        // 正文没有变化时只刷新锁定状态、标题和前后章信息,避免重排版。
-        _updateDetailState(d);
+      // 权限回收校验：缓存曾可读但服务端已转为锁定未解锁时，立即删除失效缓存并更新锁定态。
+      if (!initialLoad &&
+          old != null &&
+          (!old.locked || old.unlocked) &&
+          d.locked &&
+          !d.unlocked &&
+          cacheOwnerUid != null) {
+        unawaited(ReaderContentCache.delete(widget.bookId, widget.chapterId,
+            ownerUid: cacheOwnerUid));
       }
+      if (!initialLoad && old != null && _isSemanticallySameDetail(old, d)) {
+        // 正文没有实质变化时只刷新锁定状态、标题和前后章信息,避免重排版。
+        _updateDetailState(d);
+        setState(() => _loading = false);
+        if (cacheOwnerUid != null) {
+          unawaited(ReaderContentCache.write(widget.bookId, d,
+              ownerUid: cacheOwnerUid, expectedGeneration: cacheGeneration));
+        }
+        if (d.locked && !d.unlocked) _refreshCoins();
+        unawaited(_syncCloudHistory(flushPending: true));
+        _resolveAdjacentOrPrefetch();
+        return;
+      }
+      if (!initialLoad && _isUserInteracting && old != null) {
+        _pendingRefreshDetail = d;
+        _pendingRefreshSerial = serial;
+        _pendingRefreshCacheOwnerUid = cacheOwnerUid;
+        _pendingRefreshCacheGeneration = cacheGeneration;
+        if (cacheOwnerUid != null) {
+          unawaited(ReaderContentCache.write(widget.bookId, d,
+              ownerUid: cacheOwnerUid, expectedGeneration: cacheGeneration));
+        }
+        return;
+      }
+      await _applyRefreshedDetail(
+        d,
+        initialLoad: initialLoad,
+        restore: restore,
+        savedPosition: savedPosition,
+        serial: serial,
+        cacheOwnerUid: cacheOwnerUid,
+        cacheGeneration: cacheGeneration,
+      );
+    } catch (e) {
+      // 有缓存时网络失败不覆盖正文;只有首次加载失败或服务端明确回收访问权限时才显示错误并清除失效缓存。
       if (!mounted ||
           serial != _loadSerial ||
           accountRevision != LKClient.sessionRev.value ||
           _readerCacheOwnerUid != cacheOwnerUid) {
         return;
       }
-      setState(() => _loading = false);
-      if (shouldResumeSpeech &&
-          !_speechStarting &&
-          _speechSession == null &&
-          _ttsController.status != TtsPlaybackStatus.playing &&
-          _blocks.isNotEmpty) {
-        final resumeBlock = activeSpeechBlock != null
-            ? activeSpeechBlock.clamp(0, _blocks.length - 1)
-            : 0;
-        unawaited(_startSpeechSession(startBlock: resumeBlock));
-      }
-      if (initialLoad) {
-        _reclaimBackgroundSpeechIfNeeded();
-        _startAutoTtsIfNeeded();
-      }
-
-      // 只缓存公开正文或当前账号已解锁的付费正文。
-      if (cacheOwnerUid != null) {
-        unawaited(ReaderContentCache.write(widget.bookId, d,
-            ownerUid: cacheOwnerUid, expectedGeneration: cacheGeneration));
-      }
-      if (d.locked && !d.unlocked) _refreshCoins();
-      if (LKClient.shared.session.isLoggedIn && (!d.locked || d.unlocked)) {
-        unawaited(() async {
-          try {
-            await LKApi.saveHistory(widget.bookId, _effectiveVolumeId,
-                widget.chapterId, (_progress * 100).round().clamp(0, 100));
-          } catch (_) {}
-        }());
-      }
-      _resolveAdjacentOrPrefetch();
-    } catch (e) {
-      // 有缓存时网络失败不覆盖正文;只有首次加载失败才显示错误。
-      if (!mounted ||
-          serial != _loadSerial ||
-          accountRevision != LKClient.sessionRev.value ||
-          _readerCacheOwnerUid != cacheOwnerUid) {
+      if (!initialLoad && e is LKException && e.accessRestricted) {
+        if (cacheOwnerUid != null) {
+          unawaited(ReaderContentCache.delete(widget.bookId, widget.chapterId,
+              ownerUid: cacheOwnerUid));
+        }
+        if (mounted) {
+          setState(() {
+            _loadError = e.message;
+            _accessRestricted = true;
+            _applyBlocks(const []);
+            _loading = false;
+          });
+        }
         return;
       }
       if (!initialLoad && mounted) setState(() => _cachedRefreshFailed = true);
@@ -2100,6 +2154,124 @@ class _ReaderPageState extends State<ReaderPage>
         });
       }
     }
+  }
+
+  Future<void> _applyRefreshedDetail(
+    LKChapterDetail d, {
+    required bool initialLoad,
+    required double restore,
+    required ReadingPosition? savedPosition,
+    required int serial,
+    required int? cacheOwnerUid,
+    required int cacheGeneration,
+  }) async {
+    final accountRevision = LKClient.sessionRev.value;
+    final old = _detail;
+    final activeSpeechBlock = _speechSession?.currentSegment?.blockIndex ??
+        _ttsController.currentSegment?.blockIndex;
+    final shouldResumeSpeech = !initialLoad &&
+        (_speechStarting ||
+            (_speechSession != null &&
+                !_speechSession!.isStopped &&
+                !_speechSession!.isPaused) ||
+            (_speechSession == null &&
+                _ttsController.status == TtsPlaybackStatus.playing));
+    if (old == null || !_isSemanticallySameDetail(old, d)) {
+      // 首次在线加载恢复上次进度;缓存刷新时不打断用户当前阅读位置。
+      await _renderDetail(d,
+          restore: restore,
+          restorePosition: initialLoad && old == null,
+          savedPosition:
+              (initialLoad && old == null ? _backgroundListeningAnchor() : null) ??
+                  savedPosition);
+    } else {
+      // 正文没有变化时只刷新锁定状态、标题和前后章信息,避免重排版。
+      _updateDetailState(d);
+    }
+    if (!mounted ||
+        serial != _loadSerial ||
+        accountRevision != LKClient.sessionRev.value ||
+        _readerCacheOwnerUid != cacheOwnerUid) {
+      return;
+    }
+    setState(() => _loading = false);
+    if (shouldResumeSpeech &&
+        !_speechStarting &&
+        _speechSession == null &&
+        _ttsController.status != TtsPlaybackStatus.playing &&
+        _blocks.isNotEmpty) {
+      final resumeBlock = activeSpeechBlock != null
+          ? activeSpeechBlock.clamp(0, _blocks.length - 1)
+          : 0;
+      unawaited(_startSpeechSession(startBlock: resumeBlock));
+    }
+    if (initialLoad) {
+      _reclaimBackgroundSpeechIfNeeded();
+      _startAutoTtsIfNeeded();
+    }
+
+    // 只缓存公开正文或当前账号已解锁的付费正文。
+    if (cacheOwnerUid != null) {
+      unawaited(ReaderContentCache.write(widget.bookId, d,
+          ownerUid: cacheOwnerUid, expectedGeneration: cacheGeneration));
+    }
+    if (d.locked && !d.unlocked) _refreshCoins();
+    unawaited(_syncCloudHistory(flushPending: true));
+    _resolveAdjacentOrPrefetch();
+  }
+
+  static final RegExp _cdnUrlPattern = RegExp(
+      r'''https://api\.lightnovel\.fun/upload-files/images/\d{6}/[a-fA-F0-9]{24,64}\.(?:jpe?g|png|webp|gif|avif)\?[^"'\s<>]+''');
+  static final RegExp _multiWsPattern = RegExp(r'\s+');
+
+  bool _isSemanticallySameDetail(LKChapterDetail a, LKChapterDetail b) {
+    if (a.locked != b.locked || a.unlocked != b.unlocked) return false;
+    if (a.hasSameContent(b)) return true;
+    String normText(String s) => s.trim().replaceAll(_multiWsPattern, ' ');
+    String normHtml(String? s) {
+      if (s == null) return '';
+      return s
+          .replaceAllMapped(
+              _cdnUrlPattern, (m) => illustrationCacheKey(m.group(0)!))
+          .trim()
+          .replaceAll(_multiWsPattern, ' ');
+    }
+
+    return normText(a.bodyText) == normText(b.bodyText) &&
+        normHtml(a.bodyHtml) == normHtml(b.bodyHtml);
+  }
+
+  void _markUserInteractingStart() {
+    _userInteractionSettleTimer?.cancel();
+    _userInteractionSettleTimer = null;
+    _isUserInteracting = true;
+  }
+
+  void _scheduleUserInteractingEnd() {
+    _userInteractionSettleTimer?.cancel();
+    _userInteractionSettleTimer = Timer(const Duration(milliseconds: 250), () {
+      _isUserInteracting = false;
+      final pending = _pendingRefreshDetail;
+      if (pending == null || !mounted) return;
+      final serial = _pendingRefreshSerial;
+      final ownerUid = _pendingRefreshCacheOwnerUid;
+      final gen = _pendingRefreshCacheGeneration;
+      _pendingRefreshDetail = null;
+      if (serial != _loadSerial ||
+          _readerCacheOwnerUid != ownerUid ||
+          ReaderContentCache.generation != gen) {
+        return;
+      }
+      unawaited(_applyRefreshedDetail(
+        pending,
+        initialLoad: false,
+        restore: 0,
+        savedPosition: null,
+        serial: serial,
+        cacheOwnerUid: ownerUid,
+        cacheGeneration: gen,
+      ));
+    });
   }
 
   Future<void> _renderDetail(LKChapterDetail d,
@@ -2119,6 +2291,9 @@ class _ReaderPageState extends State<ReaderPage>
         : (_paged
             ? _logicalAnchor
             : (_captureScrollAnchor() ?? _logicalAnchor));
+    final remappedAnchor = (existingAnchor != null && _blocks.isNotEmpty)
+        ? _remapAnchorAfterRefresh(existingAnchor, _blocks, blocks)
+        : existingAnchor;
     final transitionId = _positionController.transitioning
         ? _positionController.transitionId
         : null;
@@ -2138,9 +2313,9 @@ class _ReaderPageState extends State<ReaderPage>
       }());
       _startReadingReportTimer();
     }
-    if (restorePosition || existingAnchor != null) {
+    if (restorePosition || remappedAnchor != null) {
       final anchor = _normalizeAnchor(
-          existingAnchor ?? savedPosition ?? _anchorForProgress(restore));
+          remappedAnchor ?? savedPosition ?? _anchorForProgress(restore));
       final accepted =
           _publishPosition(anchor, transitionId: transitionId, persist: false);
       if (accepted && restorePosition) _positionRestored = true;
@@ -2154,6 +2329,64 @@ class _ReaderPageState extends State<ReaderPage>
             retainAnchor: true, transitionId: transitionId));
       }
     }
+  }
+
+  _ReadingAnchor _remapAnchorAfterRefresh(
+    _ReadingAnchor oldAnchor,
+    List<_BodyBlock> oldBlocks,
+    List<_BodyBlock> newBlocks,
+  ) {
+    if (oldBlocks.isEmpty || newBlocks.isEmpty) return oldAnchor;
+    final oldIdx = oldAnchor.blockIndex.clamp(0, oldBlocks.length - 1);
+    final oldBlock = oldBlocks[oldIdx];
+    final minIdx = (oldIdx - 5).clamp(0, newBlocks.length - 1);
+    final maxIdx = (oldIdx + 5).clamp(0, newBlocks.length - 1);
+    final candidateOrder = <int>[];
+    for (var d = 0; d <= 5; d++) {
+      if (oldIdx + d <= maxIdx) candidateOrder.add(oldIdx + d);
+      if (d > 0 && oldIdx - d >= minIdx) candidateOrder.add(oldIdx - d);
+    }
+
+    if (oldBlock.image != null) {
+      final targetKey = illustrationCacheKey(oldBlock.image!);
+      for (final idx in candidateOrder) {
+        final cand = newBlocks[idx].image;
+        if (cand != null && illustrationCacheKey(cand) == targetKey) {
+          return ReadingPosition.image(
+            blockIndex: idx,
+            fraction: oldAnchor.blockFraction,
+          );
+        }
+      }
+      return oldAnchor;
+    }
+
+    final oldNorm = oldBlock.text.trim();
+    if (oldNorm.isEmpty) return oldAnchor;
+    for (final idx in candidateOrder) {
+      if (newBlocks[idx].image != null) continue;
+      if (newBlocks[idx].text.trim() == oldNorm) {
+        return ReadingPosition.text(
+          blockIndex: idx,
+          offset: (oldAnchor.textOffset ?? 0).clamp(0, newBlocks[idx].text.length),
+        );
+      }
+    }
+    final probe =
+        oldNorm.length > 24 ? oldNorm.substring(oldNorm.length - 24) : oldNorm;
+    if (probe.length >= 6) {
+      for (final idx in candidateOrder) {
+        if (newBlocks[idx].image != null) continue;
+        if (newBlocks[idx].text.contains(probe)) {
+          return ReadingPosition.text(
+            blockIndex: idx,
+            offset: (oldAnchor.textOffset ?? 0)
+                .clamp(0, newBlocks[idx].text.length),
+          );
+        }
+      }
+    }
+    return oldAnchor;
   }
 
   void _updateDetailState(LKChapterDetail d, {List<_BodyBlock>? blocks}) {
@@ -2206,35 +2439,93 @@ class _ReaderPageState extends State<ReaderPage>
     }
   }
 
-  /// 预取相邻章正文；插画等进入对应章节后再按阅读位置少量预取。
+  /// 串行预取后续最多 5 章正文（省流量模式最多 1 章）及上一章，并在非省流模式下预热下一章插画。
   Future<void> _prefetchAdjacentChapters() async {
-    final ids = <int>[
-      if (_nextId != null) _nextId!,
-      if (_prevId != null && _prevId != _nextId) _prevId!,
-    ].where((id) => id != widget.chapterId).toList(growable: false);
-    await Future.wait(ids.map(_prefetchChapter));
+    final cacheOwnerUid = _readerCacheOwnerUid;
+    if (cacheOwnerUid == null) return;
+    final cacheGeneration = ReaderContentCache.generation;
+    bool validContext() =>
+        mounted &&
+        _readerCacheOwnerUid == cacheOwnerUid &&
+        ReaderContentCache.generation == cacheGeneration;
+
+    final maxForward = LKStore.dataSaverMode.value ? 1 : 5;
+    final seen = <int>{widget.chapterId};
+    int? cursorId = _nextId;
+    for (var step = 0; step < maxForward && cursorId != null; step++) {
+      if (!validContext()) return;
+      final currentId = cursorId;
+      if (!seen.add(currentId)) break;
+      final detail = await _prefetchChapter(currentId);
+      if (!validContext()) return;
+      if (step == 0 && detail != null && !LKStore.dataSaverMode.value) {
+        unawaited(_warmNextChapterIllustrations(detail));
+      }
+      cursorId = detail?.nextChapterId;
+    }
+    final prevId = _prevId;
+    if (prevId != null && seen.add(prevId) && validContext()) {
+      await _prefetchChapter(prevId);
+    }
   }
 
-  Future<void> _prefetchChapter(int chapterId) async {
-    if (!_prefetchingChapterIds.add(chapterId)) return;
+  static final RegExp _imgSrcAttrRe = RegExp(
+      r'''<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']''',
+      caseSensitive: false);
+
+  Future<void> _warmNextChapterIllustrations(LKChapterDetail detail) async {
+    if (!mounted ||
+        LKStore.dataSaverMode.value ||
+        (detail.locked && !detail.unlocked)) {
+      return;
+    }
+    final html = detail.bodyHtml;
+    if (html == null || html.isEmpty) return;
+    final urls = <String>[];
+    for (final m in _imgSrcAttrRe.allMatches(html)) {
+      final raw = (m.group(1) ?? '').trim();
+      final uri = Uri.tryParse(raw);
+      if (uri != null &&
+          (uri.scheme == 'https' || uri.scheme == 'http') &&
+          uri.host.isNotEmpty) {
+        urls.add(raw);
+        if (urls.length >= 2) break;
+      }
+    }
+    if (urls.isEmpty) return;
+    final cacheGeneration = YomiruIllustrationCache.generation;
+    await YomiruIllustrationCache.prefetchUrls(
+      urls,
+      isCurrent: () =>
+          mounted &&
+          YomiruIllustrationCache.generation == cacheGeneration &&
+          !LKStore.dataSaverMode.value,
+    );
+  }
+
+  Future<LKChapterDetail?> _prefetchChapter(int chapterId) async {
+    if (!_prefetchingChapterIds.add(chapterId)) return null;
     try {
       final cacheOwnerUid = _readerCacheOwnerUid;
-      if (cacheOwnerUid == null) return;
+      if (cacheOwnerUid == null) return null;
       final cacheGeneration = ReaderContentCache.generation;
-      if (await ReaderContentCache.contains(widget.bookId, chapterId,
-          ownerUid: cacheOwnerUid)) {
-        return;
+      final existing = await ReaderContentCache.read(widget.bookId, chapterId,
+          ownerUid: cacheOwnerUid);
+      if (existing != null) {
+        return existing;
       }
       final d = await LKApi.chapterDetail(widget.bookId, chapterId);
       if (!mounted ||
           _readerCacheOwnerUid != cacheOwnerUid ||
           ReaderContentCache.generation != cacheGeneration) {
-        return;
+        return null;
       }
       await ReaderContentCache.write(widget.bookId, d,
           ownerUid: cacheOwnerUid, expectedGeneration: cacheGeneration);
+      return d;
     } catch (_) {
       // 预取失败不影响当前章节阅读。
+      return null;
     } finally {
       _prefetchingChapterIds.remove(chapterId);
     }
@@ -2918,7 +3209,7 @@ class _ReaderPageState extends State<ReaderPage>
                 (entry) => !entry.$2.isDivider && entry.$2.text != '(本章暂无内容)')
             .map((entry) => SpeechTextBlock(
                   blockIndex: entry.$1,
-                  text: entry.$2.text,
+                  text: entry.$2.structured?.speakableText ?? entry.$2.text,
                   image: entry.$2.image,
                 )),
       )
@@ -4178,11 +4469,16 @@ class _ReaderPageState extends State<ReaderPage>
     if (!mounted) return;
     final preferences = await SharedPreferences.getInstance();
     if (!mounted) return;
-    final mediaHandler = activeReaderAudioHandler;
-    if (mediaHandler == null) {
-      showFloatingPrompt(context, '音频服务尚未初始化，请稍后重试');
-      return;
+    var mediaHandler = activeReaderAudioHandler;
+    if (mediaHandler == null && _isTtsPlatformSupported) {
+      try {
+        mediaHandler = await ensureReaderAudioHandler()
+            .timeout(const Duration(seconds: 3));
+      } catch (_) {
+        mediaHandler = activeReaderAudioHandler;
+      }
     }
+    if (!mounted) return;
     final accountKey = _currentTtsAccountKey();
     final service = CustomSsmlTts(
       credentialStorageKey: _customTtsCredentialKey(accountKey),
@@ -4193,9 +4489,15 @@ class _ReaderPageState extends State<ReaderPage>
           tts: service,
           preferences: preferences,
           metadataStorageKey: _customTtsMetadataKey(accountKey),
-          createPlayer: () => AudioHandlerCustomTtsPreviewPlayer(
-            ReaderAudioHandlerTtsAdapter(mediaHandler),
-          ),
+          createPlayer: () {
+            final currentHandler = activeReaderAudioHandler ?? mediaHandler;
+            if (currentHandler != null) {
+              return AudioHandlerCustomTtsPreviewPlayer(
+                ReaderAudioHandlerTtsAdapter(currentHandler),
+              );
+            }
+            return _UnavailableReaderCustomPreviewPlayer();
+          },
         ),
       ));
     } finally {
@@ -5276,9 +5578,15 @@ class _ReaderPageState extends State<ReaderPage>
                               paged: _paged,
                               initialTypography: _typography,
                               fontSize: _fontSize,
+                              onFontSizePreview: (v) {
+                                setSheet(() {});
+                                _applyTypography(_typography,
+                                    persist: false, fontSize: v);
+                              },
                               onFontSizeChanged: (v) {
                                 setSheet(() {});
-                                _applyTypography(_typography, fontSize: v);
+                                _applyTypography(_typography,
+                                    persist: true, fontSize: v);
                               },
                               textColor: _textColor,
                               backgroundColor: _bgColor,
@@ -5368,6 +5676,9 @@ class _ReaderPageState extends State<ReaderPage>
                                       scheme, Icons.arrow_upward_rounded, '回顶部',
                                       () {
                                     Navigator.pop(sheetCtx);
+                                    if (_isListeningActive) {
+                                      _pauseTtsAutoFollow();
+                                    }
                                     if (_paged && _pageController.hasClients) {
                                       _pageController.jumpToPage(0);
                                     } else if (_sc.hasClients) {
@@ -5725,6 +6036,8 @@ class _ReaderPageState extends State<ReaderPage>
               block.aspect = aspect;
               _scrollLayouts.clear();
               _scrollLayoutIndexKey = '';
+              _pageLayouts.clear();
+              _pagedKey = null;
             });
           }
 
@@ -5926,6 +6239,13 @@ class _ReaderPageState extends State<ReaderPage>
             (n is ScrollUpdateNotification && n.dragDetails != null) ||
             (n is UserScrollNotification &&
                 n.direction != ScrollDirection.idle);
+        if (isUserDrag) {
+          _markUserInteractingStart();
+        } else if (n is ScrollEndNotification ||
+            (n is UserScrollNotification &&
+                n.direction == ScrollDirection.idle)) {
+          _scheduleUserInteractingEnd();
+        }
         if (isUserDrag && _restoringScrollAnchor) {
           ++_positionRestoreSerial;
           _restoringScrollAnchor = false;
@@ -6019,11 +6339,13 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   /// 翻页模式正文(整页左右翻,末页/首页超滑切章)
-  Widget _pagedBody(
-      double vh, double viewTop, double viewBottom, bool lockedBody) {
+  Widget _pagedBody(double vw, double vh, double viewTop, double viewBottom,
+      bool lockedBody) {
     final contentH =
         (vh - viewTop - viewBottom - _bodyPadding.top - _bodyPadding.bottom)
             .clamp(120.0, 4000.0);
+    final contentW =
+        (vw - _bodyPadding.left - _bodyPadding.right).clamp(120.0, 4000.0);
     final instant = AppMotion.isDisabled(context);
     return InstantPageSwipe(
       enabled: instant,
@@ -6091,6 +6413,18 @@ class _ReaderPageState extends State<ReaderPage>
               },
               child: NotificationListener<ScrollNotification>(
                 onNotification: (n) {
+                  final isPagedDrag = (n is ScrollStartNotification &&
+                          n.dragDetails != null) ||
+                      (n is ScrollUpdateNotification && n.dragDetails != null) ||
+                      (n is UserScrollNotification &&
+                          n.direction != ScrollDirection.idle);
+                  if (isPagedDrag) {
+                    _markUserInteractingStart();
+                  } else if (n is ScrollEndNotification ||
+                      (n is UserScrollNotification &&
+                          n.direction == ScrollDirection.idle)) {
+                    _scheduleUserInteractingEnd();
+                  }
                   if (n is ScrollEndNotification &&
                       (_pagedOverscrollAccum != 0 ||
                           _pagedOverscrollDir != 0)) {
@@ -6195,7 +6529,8 @@ class _ReaderPageState extends State<ReaderPage>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             for (final it in page.items)
-                              _buildPagedItem(it, lockedBody, contentH),
+                              _buildPagedItem(
+                                  it, lockedBody, contentH, contentW),
                           ],
                         ),
                       ),
@@ -6206,7 +6541,8 @@ class _ReaderPageState extends State<ReaderPage>
                           children: [
                             if (page.rightItems != null)
                               for (final it in page.rightItems!)
-                                _buildPagedItem(it, lockedBody, contentH),
+                                _buildPagedItem(
+                                    it, lockedBody, contentH, contentW),
                           ],
                         ),
                       ),
@@ -6220,7 +6556,7 @@ class _ReaderPageState extends State<ReaderPage>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     for (final it in page.items)
-                      _buildPagedItem(it, lockedBody, contentH),
+                      _buildPagedItem(it, lockedBody, contentH, contentW),
                   ],
                 ),
               );
@@ -6271,20 +6607,25 @@ class _ReaderPageState extends State<ReaderPage>
     );
   }
 
-  Widget _buildPagedItem(_PageItem it, bool lockedBody, double contentH) {
+  Widget _buildPagedItem(
+      _PageItem it, bool lockedBody, double contentH, double pageContentW) {
     if (it.image != null) {
       // 展示层铺满页面的 contain,但只有插画实际区域可点
       // (无宽高信息时取中央 72% 作为命中区),空白处点击
       // 走翻页/工具栏逻辑
       return Builder(builder: (_) {
-        final pad = _bodyPadding;
-        final contentW =
-            MediaQuery.of(context).size.width - pad.left - pad.right;
+        final contentW = pageContentW;
         final availH = contentH - 12;
         final imageUrl = it.image!;
         final isDataSaver = LKStore.dataSaverMode.value &&
             !_manuallyLoadedImages.contains(imageUrl) &&
             !_diskCachedImages.contains(imageUrl);
+        final block = (it.blockIndex >= 0 && it.blockIndex < _blocks.length)
+            ? _blocks[it.blockIndex]
+            : null;
+        if (!isDataSaver && block != null) {
+          _attachImageAspectListener(imageUrl, block);
+        }
 
         if (isDataSaver) {
           return _readerIllustrationPlaceholder(
@@ -6295,7 +6636,7 @@ class _ReaderPageState extends State<ReaderPage>
         }
 
         double hitW, hitH;
-        final aspect = it.aspect;
+        final aspect = it.aspect ?? block?.aspect;
         if (aspect != null && aspect > 0) {
           hitH = availH;
           hitW = hitH * aspect;
@@ -6387,6 +6728,10 @@ class _ReaderPageState extends State<ReaderPage>
                         baseStyle: _bodyTextStyle,
                         linkColor: _linkColor,
                         backgroundColor: _bgColor,
+                        onLinkTap: (url) {
+                          _suppressNextTextTap = true;
+                          _openLink(url);
+                        },
                         onFootnoteTap: _showFootnote,
                         recognizers: recognizers,
                         forMeasurement: false,
@@ -6685,18 +7030,15 @@ class _ReaderPageState extends State<ReaderPage>
           recognizer: tap,
         ));
       } else if (url != null) {
-        final tap = _paged
-            ? null
-            : (TapGestureRecognizer()
-              ..onTap = () {
-                _suppressNextTextTap = true;
-                _openLink(url);
-              });
-        if (tap != null) recognizers?.add(tap);
+        final tap = TapGestureRecognizer()
+          ..onTap = () {
+            _suppressNextTextTap = true;
+            _openLink(url);
+          };
+        recognizers?.add(tap);
         out.add(TextSpan(
           text: text.substring(start, end),
           style: linkStyle,
-          // 翻页模式短按优先翻页；滚动模式仍可直接打开正文链接。
           recognizer: tap,
         ));
       }
@@ -7275,10 +7617,19 @@ class _ReaderPageState extends State<ReaderPage>
           statusBarIconBrightness:
               _isDarkBg ? Brightness.light : Brightness.dark,
           statusBarBrightness: _isDarkBg ? Brightness.dark : Brightness.light,
+          systemNavigationBarColor: Colors.transparent,
+          systemNavigationBarIconBrightness:
+              _isDarkBg ? Brightness.light : Brightness.dark,
+          systemNavigationBarContrastEnforced: false,
         ),
         child: Scaffold(
           backgroundColor: _bgColor,
-          body: GestureDetector(
+          body: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (_) => _markUserInteractingStart(),
+            onPointerUp: (_) => _scheduleUserInteractingEnd(),
+            onPointerCancel: (_) => _scheduleUserInteractingEnd(),
+            child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapUp: (d) {
               if (_textPointerHandled) {
@@ -7383,8 +7734,8 @@ class _ReaderPageState extends State<ReaderPage>
                                           staleTransition, fallbackAnchor);
                                     });
                                   }
-                                  return _pagedBody(effectiveVh, viewTopPadding,
-                                      viewBottomPadding, lockedBody);
+                                  return _pagedBody(vw, effectiveVh,
+                                      viewTopPadding, viewBottomPadding, lockedBody);
                                 }
                                 return _scrollBody(vw, viewTopPadding,
                                     viewBottomPadding, locked, lockedBody);
@@ -7398,7 +7749,13 @@ class _ReaderPageState extends State<ReaderPage>
                       right: 16,
                       child: Material(
                           color: _bgColor,
-                          borderRadius: BorderRadius.circular(12),
+                          elevation: 2,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: BorderSide(
+                              color: _textColor.withValues(alpha: 0.14),
+                            ),
+                          ),
                           child: ListTile(
                               dense: true,
                               title: Text('正在阅读本地缓存，联网刷新失败',
@@ -7661,6 +8018,7 @@ class _ReaderPageState extends State<ReaderPage>
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -7701,4 +8059,20 @@ class _TrackedTextSpanWidgetState extends State<_TrackedTextSpanWidget> {
     final span = widget.buildSpan(_recognizers);
     return widget.buildWidget(span);
   }
+}
+
+class _UnavailableReaderCustomPreviewPlayer implements CustomTtsPreviewPlayer {
+  @override
+  Future<void> dispose() async {}
+
+  @override
+  Future<void> play(Uint8List mp3Bytes) async {
+    throw const CustomTtsError(
+      CustomTtsErrorCode.invalidConfiguration,
+      '音频服务尚未初始化，配置保存后可在阅读器中试听',
+    );
+  }
+
+  @override
+  Future<void> stop() async {}
 }

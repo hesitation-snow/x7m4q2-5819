@@ -113,4 +113,9 @@ void main() {
     expect(paper.sessionId, 'nested-session');
     expect(paper.questions, hasLength(1));
   });
+
+  test('parses question count from count key when primary keys are absent', () {
+    final status = LKBraveQuizStatus.fromJson({'count': 25});
+    expect(status.questionCount, 25);
+  });
 }

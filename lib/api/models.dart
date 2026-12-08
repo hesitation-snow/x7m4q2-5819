@@ -418,21 +418,44 @@ class LKMedal {
   final String name;
   final String image;
   final bool equipped;
+  final bool isTask;
 
   LKMedal({
     this.medalId = 0,
     this.name = '',
     this.image = '',
     this.equipped = false,
+    this.isTask = false,
   });
 
-  factory LKMedal.fromJson(Map<String, dynamic> j) => LKMedal(
-        medalId: _jsonInt(j['medal_id'] ?? j['id'] ?? j['goods_id']),
-        name: (j['name'] ?? j['title'] ?? '').toString(),
-        image: (j['image'] ?? j['img'] ?? j['icon'] ?? j['icon_url'] ?? '')
-            .toString(),
-        equipped: _jsonFlag(j['equipped'] ?? j['equip'] ?? j['is_equipped']),
-      );
+  factory LKMedal.fromJson(Map<String, dynamic> j) {
+    bool isTaskKind(dynamic raw) {
+      if (raw == null) return false;
+      final s = raw.toString().toLowerCase();
+      return s.contains('task') ||
+          s.contains('achievement') ||
+          s.contains('任务');
+    }
+
+    final isTask = _jsonFlag(j['is_task'] ?? j['isTask'] ?? j['is_task_medal']) ||
+        _jsonInt(j['task_id'] ?? j['taskId']) > 0 ||
+        [
+          j['category'],
+          j['type'],
+          j['source'],
+          j['medal_type'],
+          j['kind'],
+          j['group_type'],
+        ].any(isTaskKind);
+    return LKMedal(
+      medalId: _jsonInt(j['medal_id'] ?? j['id'] ?? j['goods_id']),
+      name: (j['name'] ?? j['title'] ?? '').toString(),
+      image: (j['image'] ?? j['img'] ?? j['icon'] ?? j['icon_url'] ?? '')
+          .toString(),
+      equipped: _jsonFlag(j['equipped'] ?? j['equip'] ?? j['is_equipped']),
+      isTask: isTask,
+    );
+  }
 }
 
 /// 勇者考试当前状态。
@@ -498,6 +521,12 @@ class LKBraveQuizStatus {
       'enabled',
     ]);
     final canStartValue = pick(const ['can_start', 'canStart']);
+    final rawQuestionCount = _jsonInt(pick(const [
+      'question_count',
+      'questionCount',
+      'total_questions',
+      'count',
+    ]));
     return LKBraveQuizStatus(
       answered: answered,
       available: canStartValue != null
@@ -524,19 +553,7 @@ class LKBraveQuizStatus {
               'pass_score',
             ]))
           : 60,
-      questionCount: _jsonInt(pick(const [
-                'question_count',
-                'questionCount',
-                'total_questions',
-                'count',
-              ])) >
-              0
-          ? _jsonInt(pick(const [
-              'question_count',
-              'questionCount',
-              'total_questions',
-            ]))
-          : 50,
+      questionCount: rawQuestionCount > 0 ? rawQuestionCount : 50,
       message:
           (pick(const ['message', 'msg', 'reason', 'notice']) ?? '').toString(),
     );
@@ -1178,7 +1195,13 @@ class LKBook {
       coverUrl: (j['cover_url'] as String?) ?? '',
       summary:
           (j['summary'] as String?) ?? (j['summary_short'] as String?) ?? '',
-      tags: (j['tags'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+      tags: (j['tags'] as List?)
+              ?.map((e) => e is Map
+                  ? (e['name'] ?? e['tag_name'] ?? e['title'] ?? '').toString()
+                  : e.toString())
+              .where((e) => e.trim().isNotEmpty)
+              .toList() ??
+          const [],
       wordCount: (j['word_count'] as num?)?.toInt() ?? 0,
       volumeCount: (j['volume_count'] as num?)?.toInt() ?? 0,
       chapterCount: (j['chapter_count'] as num?)?.toInt() ?? 0,
@@ -1836,7 +1859,8 @@ class LKEmojiGroup {
         name: (j['name'] as String?) ?? '',
         icon: (j['icon'] as String?) ?? '',
         items: ((j['items'] as List?) ?? const [])
-            .map((e) => LKEmojiItem.fromJson(e as Map<String, dynamic>))
+            .whereType<Map>()
+            .map((e) => LKEmojiItem.fromJson(Map<String, dynamic>.from(e)))
             .toList(),
       );
 }

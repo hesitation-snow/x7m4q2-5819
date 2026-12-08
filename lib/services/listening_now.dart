@@ -2,13 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/lk_api.dart';
 import '../api/lk_client.dart';
 import '../reader/reader_language_segments.dart';
 import '../reader/reader_speech_session.dart';
+import '../reader/reader_speech_synthesizers.dart';
 import '../reader/reader_tts_resume.dart';
 import '../reader/reading_position.dart';
+import 'custom_ssml_tts.dart';
 import 'edge_speech.dart';
 import 'reader_audio_handler.dart';
 import 'reader_tts_preferences.dart';
@@ -137,6 +140,9 @@ class ListeningNow extends ChangeNotifier {
           this.config != null &&
           _accountRevision == LKClient.sessionRev.value;
       target.onChapterCompleted = () => _advanceToNextChapter(target);
+      target.onSleepTimerExpired = () {
+        unawaited(_clearPersistedSleepTimer(accountId));
+      };
     }
 
     if (identical(_session, session)) {
@@ -184,6 +190,7 @@ class ListeningNow extends ChangeNotifier {
     if (previous != null) {
       previous.canAutoAdvanceChapter = null;
       previous.onChapterCompleted = null;
+      previous.onSleepTimerExpired = null;
       previous.removeListener(_onSession);
       Future<void>(() async {
         // Do not call previous.stop() once a new session has taken over the shared handler.
@@ -227,6 +234,7 @@ class ListeningNow extends ChangeNotifier {
     session.removeListener(_onSession);
     session.canAutoAdvanceChapter = null;
     session.onChapterCompleted = null;
+    session.onSleepTimerExpired = null;
     final transfer = ListeningSessionTransfer(
       session: session,
       config: config,
@@ -284,6 +292,21 @@ class ListeningNow extends ChangeNotifier {
     unawaited(_applyUpdatedPreferences());
   }
 
+  Future<void> _clearPersistedSleepTimer(String acc) async {
+    try {
+      final targetAccount =
+          acc.isNotEmpty ? acc : ReaderTtsPreferences.currentAccountKey();
+      final current = await ReaderTtsPreferences.loadOrNull(targetAccount);
+      if (current == null || current.sleepTimer == PlaybackSleepTimer.none) {
+        return;
+      }
+      await ReaderTtsPreferences.save(
+        current.copyWith(sleepTimer: PlaybackSleepTimer.none),
+        accountKey: targetAccount,
+      );
+    } catch (_) {}
+  }
+
   Future<void> _applyUpdatedPreferences() async {
     final session = _session;
     if (session == null || session.isStopped || _stopFuture != null) return;
@@ -303,6 +326,7 @@ class ListeningNow extends ChangeNotifier {
       session.setSleepTimer(prefs.sleepTimer);
     }
     continuousChapter = prefs.continuousChapter;
+    final languageChanged = languageFilter != prefs.languageFilter;
     languageFilter = prefs.languageFilter;
     if (currentConfig != null) {
       if (currentConfig.source == 'edge') {
@@ -313,7 +337,8 @@ class ListeningNow extends ChangeNotifier {
         final nextConfig =
             edgeSpeechConfig(voiceByLanguage: prefs.edgeVoiceByLanguage);
         if (jsonEncode(nextConfig.options) !=
-            jsonEncode(currentConfig.options)) {
+                jsonEncode(currentConfig.options) ||
+            languageChanged) {
           config = nextConfig;
           await session.updateConfig(nextConfig);
         }
@@ -330,6 +355,7 @@ class ListeningNow extends ChangeNotifier {
         };
         if (prefs.rate != currentConfig.rate ||
             nextVoice != currentConfig.voice ||
+            languageChanged ||
             jsonEncode(nextOptions) != jsonEncode(currentConfig.options)) {
           final nextConfig = SpeechSynthesisConfig(
             source: currentConfig.source,
@@ -342,13 +368,12 @@ class ListeningNow extends ChangeNotifier {
           config = nextConfig;
           await session.updateConfig(nextConfig);
         }
-      } else if (currentConfig.source == 'custom' &&
-          prefs.rate != currentConfig.rate) {
+      } else if (currentConfig.source == 'custom') {
         try {
           await activeReaderAudioHandler?.setPlaybackRate(1.0);
         } catch (_) {}
         if (!identical(_session, session) || session.isStopped) return;
-        final nextConfig = SpeechSynthesisConfig(
+        SpeechSynthesisConfig nextConfig = SpeechSynthesisConfig(
           source: currentConfig.source,
           voice: currentConfig.voice,
           language: currentConfig.language,
@@ -356,8 +381,25 @@ class ListeningNow extends ChangeNotifier {
           fileExtension: currentConfig.fileExtension,
           options: currentConfig.options,
         );
-        config = nextConfig;
-        await session.updateConfig(nextConfig);
+        try {
+          final sp = await SharedPreferences.getInstance();
+          final rawCustom =
+              sp.getString(ReaderTtsPreferences.customMetadataKey(acc));
+          if (rawCustom != null && rawCustom.isNotEmpty) {
+            final meta = decodeCustomTtsMetadata(rawCustom);
+            nextConfig = speechConfigFromCustomMetadata(meta, rate: prefs.rate);
+          }
+        } catch (_) {}
+        if (!identical(_session, session) || session.isStopped) return;
+        if (prefs.rate != currentConfig.rate ||
+            languageChanged ||
+            nextConfig.voice != currentConfig.voice ||
+            nextConfig.language != currentConfig.language ||
+            jsonEncode(nextConfig.options) !=
+                jsonEncode(currentConfig.options)) {
+          config = nextConfig;
+          await session.updateConfig(nextConfig);
+        }
       }
     }
     if (identical(_session, session)) {

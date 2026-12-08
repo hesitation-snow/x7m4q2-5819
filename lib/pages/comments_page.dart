@@ -13,6 +13,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../api/lk_api.dart';
 import '../api/models.dart';
+import '../api/store.dart';
 import '../services/avatar_cache.dart';
 import '../services/emoji_catalog.dart';
 import '../widgets/common.dart';
@@ -62,6 +63,7 @@ class _CommentsPageState extends State<CommentsPage> {
   int _dynamicDetailSerial = 0;
   bool _refreshing = false;
   final _input = TextEditingController();
+  final ValueNotifier<bool> _hasDraftNotifier = ValueNotifier<bool>(false);
   final _inputBarKey = GlobalKey<_CommentsInputBarState>();
   bool _inputActive = false;
   bool _discardDialogOpen = false;
@@ -72,6 +74,13 @@ class _CommentsPageState extends State<CommentsPage> {
 
   bool get _hasDraft =>
       _input.text.trim().isNotEmpty || _pendingMedia.isNotEmpty;
+
+  void _syncDraftFlag() {
+    final next = _hasDraft;
+    if (_hasDraftNotifier.value != next) {
+      _hasDraftNotifier.value = next;
+    }
+  }
 
   /// 表情包(code → 图片地址),评论渲染与表情面板共用
   final Map<String, String> _emojiUrl =
@@ -102,6 +111,7 @@ class _CommentsPageState extends State<CommentsPage> {
   @override
   void initState() {
     super.initState();
+    _input.addListener(_syncDraftFlag);
     LKClient.sessionRev.addListener(_onSessionChanged);
     _load();
     _loadEmojis();
@@ -110,6 +120,8 @@ class _CommentsPageState extends State<CommentsPage> {
 
   @override
   void dispose() {
+    _input.removeListener(_syncDraftFlag);
+    _hasDraftNotifier.dispose();
     LKClient.sessionRev.removeListener(_onSessionChanged);
     _input.dispose();
     super.dispose();
@@ -141,6 +153,7 @@ class _CommentsPageState extends State<CommentsPage> {
       _liking.clear();
       _uploadingImage = false;
       _pendingMedia.clear();
+      _syncDraftFlag();
       _replyErrors.clear();
       _replyPages.clear();
       _replyCursors.clear();
@@ -370,6 +383,7 @@ class _CommentsPageState extends State<CommentsPage> {
       if (!mounted || !session.isCurrent) return;
       if (_input.text == draft) _input.clear();
       _pendingMedia.removeWhere(media.contains);
+      _syncDraftFlag();
       if (mounted && identical(_replyTarget, replyTarget)) {
         setState(() {
           _replyTarget = null;
@@ -411,6 +425,7 @@ class _CommentsPageState extends State<CommentsPage> {
       final media = await LKApi.uploadCommentImage(file.path);
       if (mounted && session.isCurrent) {
         setState(() => _pendingMedia.add(media));
+        _syncDraftFlag();
       }
     } catch (e) {
       if (mounted && session.isCurrent) showLkError(context, e);
@@ -575,6 +590,7 @@ class _CommentsPageState extends State<CommentsPage> {
           style:
               TextStyle(fontSize: 11, color: liked ? scheme.error : idleColor)),
       IconButton(
+        tooltip: '点赞',
         visualDensity: VisualDensity.compact,
         icon: Icon(
           liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
@@ -598,30 +614,55 @@ class _CommentsPageState extends State<CommentsPage> {
   }
 
   Widget _mediaGallery(List<LKDynamicMedia> media) {
-    if (media.isEmpty) return const SizedBox.shrink();
+    final visible = media.where((item) => item.url.isNotEmpty).toList();
+    if (visible.isEmpty) return const SizedBox.shrink();
+    final galleryUrls = visible.map((item) => item.url).toList(growable: false);
+    final scheme = Theme.of(context).colorScheme;
+    final isDataSaver = LKStore.dataSaverMode.value;
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Wrap(
         spacing: 6,
         runSpacing: 6,
-        children: media
+        children: visible
             .map((item) => GestureDetector(
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
-                        builder: (_) => MediaViewerPage(url: item.url)),
+                        builder: (_) => MediaViewerPage(
+                            url: item.url, urls: galleryUrls)),
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(6),
-                    child: CachedNetworkImage(
-                      fadeOutDuration: AppMotion.duration(context, 1000),
-                      fadeInDuration: AppMotion.duration(context, 500),
-                      imageUrl: item.url,
-                      width: 92,
-                      height: 92,
-                      memCacheWidth: imageCacheDimension(context, 92),
-                      fit: BoxFit.cover,
-                    ),
+                    child: isDataSaver
+                        ? Container(
+                            width: 92,
+                            height: 92,
+                            color: scheme.surfaceContainerHighest
+                                .withValues(alpha: 0.5),
+                            child: Icon(Icons.image_outlined,
+                                size: 24, color: scheme.onSurfaceVariant),
+                          )
+                        : CachedNetworkImage(
+                            fadeOutDuration: AppMotion.duration(context, 1000),
+                            fadeInDuration: AppMotion.duration(context, 500),
+                            imageUrl: item.url,
+                            width: 92,
+                            height: 92,
+                            memCacheWidth: imageCacheDimension(context, 92),
+                            fit: BoxFit.cover,
+                            placeholder: (_, __) => ColoredBox(
+                              color: scheme.surfaceContainerHighest,
+                              child: const Center(
+                                  child: LkLoadingIndicator(size: 18)),
+                            ),
+                            errorWidget: (_, __, ___) => ColoredBox(
+                              color: scheme.surfaceContainerHighest,
+                              child: const Center(
+                                  child: Icon(Icons.broken_image_outlined,
+                                      size: 20)),
+                            ),
+                          ),
                   ),
                 ))
             .toList(),
@@ -680,7 +721,7 @@ class _CommentsPageState extends State<CommentsPage> {
                         style: const TextStyle(fontWeight: FontWeight.w600)),
                   ),
                 ),
-                Text(item.time,
+                Text(_formatCommentTime(item.time),
                     style: TextStyle(
                         fontSize: 11,
                         color: Theme.of(context).colorScheme.onSurfaceVariant)),
@@ -1496,10 +1537,9 @@ class _CommentsPageState extends State<CommentsPage> {
   Widget build(BuildContext context) {
     final inputActive =
         _inputActive || MediaQuery.viewInsetsOf(context).bottom > 0;
-    return ValueListenableBuilder<TextEditingValue>(
-      valueListenable: _input,
-      builder: (context, _, __) {
-        final hasDraft = _hasDraft;
+    return ValueListenableBuilder<bool>(
+      valueListenable: _hasDraftNotifier,
+      builder: (context, hasDraft, scaffoldChild) {
         return PopScope(
           canPop: !inputActive && !hasDraft && !_publishing && !_uploadingImage,
           onPopInvokedWithResult: (didPop, _) {
@@ -1510,14 +1550,15 @@ class _CommentsPageState extends State<CommentsPage> {
               unawaited(_confirmDiscardAndPop());
             }
           },
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            // 只响应未被子控件处理的点击；输入激活时评论区域由遮罩拦截，避免误触下方条目。
-            onTap: () => _inputBarKey.currentState?._dismissInput(),
-            child: _buildScaffold(context, inputActive: inputActive),
-          ),
+          child: scaffoldChild!,
         );
       },
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        // 只响应未被子控件处理的点击；输入激活时评论区域由遮罩拦截，避免误触下方条目。
+        onTap: () => _inputBarKey.currentState?._dismissInput(),
+        child: _buildScaffold(context, inputActive: inputActive),
+      ),
     );
   }
 
@@ -1749,6 +1790,7 @@ class _CommentsPageState extends State<CommentsPage> {
               : (index) {
                   if (index >= 0 && index < _pendingMedia.length) {
                     setState(() => _pendingMedia.removeAt(index));
+                    _syncDraftFlag();
                   }
                 },
           onPublish: _publish,
@@ -2115,6 +2157,8 @@ class _CommentsInputBarState extends State<_CommentsInputBar> {
                   child: TextField(
                     controller: widget.controller,
                     focusNode: _focus,
+                    minLines: 1,
+                    maxLines: 4,
                     onTap: () {
                       if (_showEmoji) {
                         _returnToKeyboard();

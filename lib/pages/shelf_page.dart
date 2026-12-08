@@ -3,6 +3,7 @@ import '../widgets/m3_menu_sheet.dart';
 import '../services/app_motion.dart';
 import '../services/background_work_queue.dart';
 import '../services/book_access_probe.dart';
+import '../services/listening_now.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -17,6 +18,7 @@ import '../api/store.dart';
 import '../widgets/common.dart';
 import '../widgets/scrollable_status.dart';
 import 'book_detail_page.dart';
+import 'reader_page.dart';
 
 /// 服务器书架
 class ShelfPage extends StatefulWidget {
@@ -57,6 +59,9 @@ class _ShelfPageState extends State<ShelfPage> {
   final _verifiedStatuses = <int, LKBook>{};
   _ShelfSort _sort = _ShelfSort.serverOrder;
   _ShelfFilter _filter = _ShelfFilter.all;
+  bool _searchingShelf = false;
+  final TextEditingController _shelfSearchController = TextEditingController();
+  String _shelfQuery = '';
   int _loadSerial = 0;
   final _removing = <int>{};
   bool _updatingLocalShelf = false;
@@ -84,7 +89,25 @@ class _ShelfPageState extends State<ShelfPage> {
     LKStore.gridColumnCount.addListener(_onGridColumnsChanged);
     widget.scrollToTopTrigger?.addListener(_scrollToTop);
     _loadListMode();
+    unawaited(_restoreSortFilter());
     unawaited(_startLoad());
+  }
+
+  Future<void> _restoreSortFilter() async {
+    final saved = await LKStore.readShelfSortFilter();
+    if (!mounted) return;
+    final nextSort = _ShelfSort.values
+        .where((e) => e.name == saved.sort)
+        .firstOrNull;
+    final nextFilter = _ShelfFilter.values
+        .where((e) => e.name == saved.filter)
+        .firstOrNull;
+    if (nextSort != null || nextFilter != null) {
+      setState(() {
+        if (nextSort != null) _sort = nextSort;
+        if (nextFilter != null) _filter = nextFilter;
+      });
+    }
   }
 
   void _scrollToTop() {
@@ -106,6 +129,7 @@ class _ShelfPageState extends State<ShelfPage> {
     widget.scrollToTopTrigger?.removeListener(_scrollToTop);
     _gridScrollController.dispose();
     _listScrollController.dispose();
+    _shelfSearchController.dispose();
     _topBarFrac.dispose();
     super.dispose();
   }
@@ -398,7 +422,7 @@ class _ShelfPageState extends State<ShelfPage> {
             _errorFromAppend = append;
           });
         }
-        if ((silent || !append) && _items.isNotEmpty) {
+        if (!silent && !append && _items.isNotEmpty) {
           _showRefreshError();
         }
       }
@@ -541,23 +565,31 @@ class _ShelfPageState extends State<ShelfPage> {
   int _cachedItemsLength = -1;
   _ShelfFilter? _cachedFilter;
   _ShelfSort? _cachedSort;
+  String _cachedSearchQuery = '';
   bool? _cachedHideBrave;
   int _cachedBraveRev = -1;
 
   List<LKBook> get _visibleItems {
     final hideBrave = LKStore.hideBraveBooks.value;
     final braveRev = LKStore.braveBookRevision.value;
+    final needle = _shelfQuery.trim().toLowerCase();
     if (_cachedVisibleItems != null &&
         identical(_cachedItemsSource, _items) &&
         _cachedItemsLength == _items.length &&
         _cachedFilter == _filter &&
         _cachedSort == _sort &&
+        _cachedSearchQuery == needle &&
         _cachedHideBrave == hideBrave &&
         _cachedBraveRev == braveRev) {
       return _cachedVisibleItems!;
     }
     final filtered = _items.where((book) {
       if (hideBrave && book.isBrave) return false;
+      if (needle.isNotEmpty &&
+          !book.title.toLowerCase().contains(needle) &&
+          !book.authorName.toLowerCase().contains(needle)) {
+        return false;
+      }
       return switch (_filter) {
         _ShelfFilter.all => true,
         _ShelfFilter.unread => book.unreadChapterCount > 0,
@@ -583,6 +615,7 @@ class _ShelfPageState extends State<ShelfPage> {
     _cachedItemsLength = _items.length;
     _cachedFilter = _filter;
     _cachedSort = _sort;
+    _cachedSearchQuery = needle;
     _cachedHideBrave = hideBrave;
     _cachedBraveRev = braveRev;
     _cachedVisibleItems = filtered;
@@ -700,6 +733,22 @@ class _ShelfPageState extends State<ShelfPage> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            IconButton(
+                              tooltip: _searchingShelf ? '关闭书架搜索' : '书架内搜索',
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(_searchingShelf
+                                  ? Icons.search_off_rounded
+                                  : Icons.search_rounded),
+                              onPressed: () {
+                                setState(() {
+                                  _searchingShelf = !_searchingShelf;
+                                  if (!_searchingShelf) {
+                                    _shelfSearchController.clear();
+                                    _shelfQuery = '';
+                                  }
+                                });
+                              },
+                            ),
                             _shelfSourceButton(),
                             _shelfFilterButton(),
                             _viewModeButton(),
@@ -712,6 +761,29 @@ class _ShelfPageState extends State<ShelfPage> {
               ),
             ),
           ),
+          if (_searchingShelf)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+              child: TextField(
+                controller: _shelfSearchController,
+                onChanged: (value) => setState(() => _shelfQuery = value),
+                decoration: InputDecoration(
+                  hintText: '在书架中筛选书名或作者',
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                  suffixIcon: _shelfQuery.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: '清空筛选',
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () {
+                            _shelfSearchController.clear();
+                            setState(() => _shelfQuery = '');
+                          },
+                        ),
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
             child: Align(alignment: Alignment.centerLeft, child: summary),
@@ -805,6 +877,7 @@ class _ShelfPageState extends State<ShelfPage> {
               break;
           }
         });
+        unawaited(LKStore.saveShelfSortFilter(_sort.name, _filter.name));
         _scrollToTop();
       },
       constraints: const BoxConstraints(minWidth: 224, maxWidth: 288),
@@ -882,6 +955,7 @@ class _ShelfPageState extends State<ShelfPage> {
       key: ValueKey('shelf-book-${book.bookId}'),
       child: BookCard(
         book: book,
+        onLongPress: () => _showBookActions(book),
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute(
@@ -892,13 +966,29 @@ class _ShelfPageState extends State<ShelfPage> {
     );
   }
 
-  Widget _withShelfActions(LKBook book, Widget child) => Semantics(
-        hint: '长按管理书架',
-        child: GestureDetector(
-          onLongPress: () => _showBookActions(book),
-          child: child,
+  Future<void> _continueReadingBook(LKBook book) async {
+    final chapterId = book.defaultChapterId;
+    if (chapterId > 0) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ReaderPage(
+            bookId: book.bookId,
+            bookTitle: book.title,
+            bookCoverUrl: book.coverUrl,
+            chapterId: chapterId,
+            chapterTitle: book.lastReadChapterTitle,
+            volumeId: book.defaultVolumeId,
+          ),
         ),
       );
+      return;
+    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => BookDetailPage(bookId: book.bookId)),
+    );
+  }
 
   Future<void> _showBookActions(LKBook book) async {
     if (_removing.isNotEmpty) return;
@@ -912,6 +1002,14 @@ class _ShelfPageState extends State<ShelfPage> {
         title: '书架操作',
         icon: Icons.library_books_outlined,
         children: [
+          M3OptionTile(
+            icon: Icons.play_arrow_rounded,
+            title: '继续阅读',
+            subtitle: book.lastReadChapterTitle.isNotEmpty
+                ? book.lastReadChapterTitle
+                : book.title,
+            onTap: () => Navigator.pop(sheetCtx, 'read'),
+          ),
           M3OptionTile(
             icon: Icons.menu_book_outlined,
             title: '打开书籍详情',
@@ -929,6 +1027,10 @@ class _ShelfPageState extends State<ShelfPage> {
       ),
     );
     if (!mounted) return;
+    if (action == 'read') {
+      await _continueReadingBook(book);
+      return;
+    }
     if (action == 'open') {
       await Navigator.push(
         context,
@@ -1066,6 +1168,9 @@ class _ShelfPageState extends State<ShelfPage> {
                                     8,
                                     12,
                                     12 +
+                                        (ListeningNow.instance.active
+                                            ? 76.0
+                                            : 0.0) +
                                         MediaQuery.of(context).padding.bottom),
                                 itemCount:
                                     visibleItems.length + (_hasMore ? 1 : 0),
@@ -1074,8 +1179,7 @@ class _ShelfPageState extends State<ShelfPage> {
                                     return _shelfLoadMoreFooter();
                                   }
                                   final b = visibleItems[i];
-                                  return _withShelfActions(
-                                      b, _shelfBookRow(b));
+                                  return _shelfBookRow(b);
                                 },
                               )
                             : GridView.builder(
@@ -1089,6 +1193,9 @@ class _ShelfPageState extends State<ShelfPage> {
                                     8,
                                     12,
                                     12 +
+                                        (ListeningNow.instance.active
+                                            ? 76.0
+                                            : 0.0) +
                                         MediaQuery.of(context).padding.bottom),
                                 gridDelegate:
                                     bookGridDelegate(context, isShelf: true),
@@ -1099,19 +1206,18 @@ class _ShelfPageState extends State<ShelfPage> {
                                     return _shelfLoadMoreFooter();
                                   }
                                   final b = visibleItems[i];
-                                  return _withShelfActions(
-                                      b,
-                                      BookGridCard(
-                                        key: ValueKey(b.bookId),
-                                        book: b,
-                                        isShelf: true,
-                                        onTap: () => Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                              builder: (_) => BookDetailPage(
-                                                  bookId: b.bookId)),
-                                        ),
-                                      ));
+                                  return BookGridCard(
+                                    key: ValueKey(b.bookId),
+                                    book: b,
+                                    isShelf: true,
+                                    onLongPress: () => _showBookActions(b),
+                                    onTap: () => Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                          builder: (_) => BookDetailPage(
+                                              bookId: b.bookId)),
+                                    ),
+                                  );
                                 },
                               ),
                         if (_refreshing)
@@ -1139,11 +1245,14 @@ class _ShelfPageState extends State<ShelfPage> {
         ValueListenableBuilder<double>(
           valueListenable: _topBarFrac,
           child: toolbar,
-          builder: (context, fraction, child) => ClipRect(
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              heightFactor: fraction,
-              child: child,
+          builder: (context, fraction, child) => ExcludeSemantics(
+            excluding: fraction <= 0.01,
+            child: ClipRect(
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                heightFactor: fraction,
+                child: child,
+              ),
             ),
           ),
         ),

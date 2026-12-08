@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/illustration_identity.dart';
 import 'reading_position.dart';
 
 /// 本机书签：不含会话凭据，与阅读进度使用不同存储键。
@@ -80,8 +81,9 @@ class ReaderBookmark {
 
 /// A short, stable non-cryptographic fingerprint; never persists illustration URLs.
 String bookmarkImageFingerprint(String value) {
+  final normalized = illustrationCacheKey(value);
   var hash = 0x811c9dc5;
-  for (final unit in value.codeUnits) {
+  for (final unit in normalized.codeUnits) {
     hash = ((hash ^ unit) * 0x01000193) & 0xffffffff;
   }
   return hash.toRadixString(16);

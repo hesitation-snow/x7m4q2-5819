@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/lk_api.dart';
 import '../api/lk_client.dart';
+import '../api/medal_catalog.dart';
 import '../api/store.dart';
 import '../services/app_motion.dart';
 import '../services/avatar_cache.dart';
@@ -240,6 +241,11 @@ class _MedalShopPageState extends State<_MedalShopPageBody>
         _error = null;
       });
       unawaited(_writeDiskSnapshot(uid, allMedals, data, current));
+      final taskMatcher = extractTaskMedalMatcherOrNull(data);
+      if (taskMatcher != null) {
+        unawaited(
+            LKStore.cacheTaskMedalMatcher(uid, taskMatcher, isCurrent: current));
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _session.isCurrent) _precacheMedalImages();
       });
@@ -247,13 +253,14 @@ class _MedalShopPageState extends State<_MedalShopPageBody>
       networkSettled = true;
       if (mounted && current()) {
         final hasExisting = _data != null;
+        final msg = e is StateError ? e.message : e.toString();
         setState(() {
           _loading = false;
           _refreshing = false;
-          _error = hasExisting ? null : e.toString();
+          _error = hasExisting ? null : msg;
         });
         if (hasExisting) {
-          showLkError(context, e);
+          showLkError(context, e is StateError ? e.message : e);
         }
       }
     }
@@ -388,9 +395,7 @@ class _MedalShopPageState extends State<_MedalShopPageBody>
       'icon_url',
       'medal_image',
     ]);
-    if (image.startsWith('http')) return image;
-    if (image.startsWith('/')) return 'https://api.lightnovel.fun$image';
-    return image;
+    return normalizeMedalImageUrl(image);
   }
 
   bool _owned(Map<String, dynamic> item) {
@@ -670,10 +675,7 @@ class _MedalShopPageState extends State<_MedalShopPageBody>
     final exchangeItems = _exchangeItems;
     return Scaffold(
       appBar: AppBar(
-        title: ValueListenableBuilder<bool>(
-          valueListenable: LKStore.allMedalsEnabled,
-          builder: (_, enabled, __) => Text(enabled ? '勋章商城' : '勋章商城'),
-        ),
+        title: const Text('勋章商城'),
       ),
       body: _loading && _data == null
           ? const ScrollableStatus(child: LkLoadingIndicator())

@@ -78,6 +78,7 @@ class ReaderAudioHandler extends BaseAudioHandler
   bool _sessionConfigured = false;
   bool _sessionActive = false;
   int _sessionEpoch = 0;
+  bool _resumeAfterInterruption = false;
   Future<void>? _sessionConfiguring;
   @visibleForTesting
   Future<void> Function(bool activating)? beforeAudioSessionTransitionForTesting;
@@ -430,9 +431,30 @@ class ReaderAudioHandler extends BaseAudioHandler
           _sessionConfigured = true;
           _subscriptions.add(
             session.interruptionEventStream.listen((event) {
-              if (event.begin && !_disposed) {
+              if (_disposed) return;
+              if (event.begin) {
+                if (event.type == AudioInterruptionType.duck) {
+                  if (_player case final JustAudioReaderPlayer p) {
+                    unawaited(p.player.setVolume(0.25).catchError((_) {}));
+                  }
+                  return;
+                }
+                final wasPlaying = playbackState.value.playing ||
+                    _continuousSessionPlaying ||
+                    _externalTtsPlaying;
+                _resumeAfterInterruption =
+                    event.type == AudioInterruptionType.pause && wasPlaying;
                 _sessionActive = false;
-                unawaited(pause());
+                unawaited(_pauseInternal(clearInterruptionResume: false));
+              } else {
+                if (event.type == AudioInterruptionType.duck) {
+                  if (_player case final JustAudioReaderPlayer p) {
+                    unawaited(p.player.setVolume(1.0).catchError((_) {}));
+                  }
+                } else if (_resumeAfterInterruption) {
+                  _resumeAfterInterruption = false;
+                  unawaited(play());
+                }
               }
             }),
           );
@@ -618,6 +640,7 @@ class ReaderAudioHandler extends BaseAudioHandler
   @override
   Future<void> play() async {
     _ensureAlive();
+    _resumeAfterInterruption = false;
     final ownerCallback = _ttsOwnerCallbacks?.onPlay;
     if (ownerCallback != null) {
       await _invokeOwner(ownerCallback);
@@ -659,8 +682,13 @@ class ReaderAudioHandler extends BaseAudioHandler
   }
 
   @override
-  Future<void> pause() async {
+  Future<void> pause() => _pauseInternal(clearInterruptionResume: true);
+
+  Future<void> _pauseInternal({required bool clearInterruptionResume}) async {
     if (_disposed) return;
+    if (clearInterruptionResume) {
+      _resumeAfterInterruption = false;
+    }
     ++_controlRevision;
     _continuousSessionPlaying = false;
     final ownerCallback = _ttsOwnerCallbacks?.onPause;
@@ -679,6 +707,7 @@ class ReaderAudioHandler extends BaseAudioHandler
   @override
   Future<void> stop() async {
     if (_disposed) return;
+    _resumeAfterInterruption = false;
     ++_sourceGeneration;
     ++_controlRevision;
     _continuousSessionPlaying = false;
@@ -775,6 +804,7 @@ class ReaderAudioHandler extends BaseAudioHandler
     }
     if (_lastIndex == index) return;
     _lastIndex = index;
+    _reportedPosition = Duration.zero;
     mediaItem.add(_items[index]);
     _segment = '${index + 1}/${_items.length}';
     _publishState(index: index);

@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/app_motion.dart';
 import '../services/custom_ssml_tts.dart';
 import '../services/reader_audio_handler.dart';
+import '../services/reader_tts_preferences.dart';
 import '../widgets/m3_controls.dart';
 import '../widgets/tts_settings_sections.dart';
 
@@ -113,14 +114,27 @@ class _CustomTtsSettingsPageState extends State<CustomTtsSettingsPage> {
         TextEditingController(text: config?.voiceByLanguage['korean'] ?? '');
     _credential = TextEditingController();
     _authMode = config?.authMode ?? CustomTtsAuthMode.azureKey;
+    _lastCatalogQueryKey = _catalogQueryKey();
     for (final controller in [
       _endpoint,
       _region,
       _locale,
       _credential,
     ]) {
-      controller.addListener(_invalidateVoiceCatalog);
+      controller.addListener(_onCatalogControllerChanged);
     }
+  }
+
+  String _lastCatalogQueryKey = '';
+
+  String _catalogQueryKey() =>
+      '${_endpoint.text}\u0000${_region.text}\u0000${_locale.text}\u0000${_credential.text}';
+
+  void _onCatalogControllerChanged() {
+    final nextKey = _catalogQueryKey();
+    if (nextKey == _lastCatalogQueryKey) return;
+    _lastCatalogQueryKey = nextKey;
+    _invalidateVoiceCatalog();
   }
 
   static String _inferAzureRegion(String? endpoint) {
@@ -343,6 +357,7 @@ class _CustomTtsSettingsPageState extends State<CustomTtsSettingsPage> {
       final saved = await widget.preferences.setString(
           widget.metadataStorageKey, encodeCustomTtsMetadata(config));
       if (!saved) throw StateError('Metadata was not saved.');
+      ReaderTtsPreferences.revision.value++;
       if (!mounted) return;
       _suppressVoiceCatalogInvalidation = true;
       try {
@@ -866,52 +881,29 @@ class _CustomTtsSettingsPageState extends State<CustomTtsSettingsPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return ListenableBuilder(
-      listenable: Listenable.merge([
-        _endpoint,
-        _region,
-        _voice,
-        _name,
-        _locale,
-        _zhVoice,
-        _jaVoice,
-        _koVoice,
-        _credential,
-      ]),
-      builder: (context, _) {
-        final matchedVoice = _azureVoices
-            .where((voice) => voice.id == _voice.text)
-            .firstOrNull;
-        final dirty = _isDirty;
-        return PopScope(
-          canPop: !dirty && !_saving,
-          onPopInvokedWithResult: (didPop, _) {
-            if (!didPop) unawaited(_confirmDiscardAndPop());
-          },
-          child: Scaffold(
-            appBar: AppBar(
-              title: const Text('自定义语音服务'),
-              actions: [
-                IconButton(
-                  tooltip: '保存设置',
-                  onPressed: _saving ? null : _save,
-                  icon: const Icon(Icons.save_outlined),
-                ),
-              ],
-            ),
-            body: SafeArea(
-              top: false,
-              bottom: false,
-              child: SingleChildScrollView(
-                controller: _scroll,
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  12,
-                  16,
-                  24 + MediaQuery.paddingOf(context).bottom,
-                ),
+    final scaffold = Scaffold(
+      appBar: AppBar(
+        title: const Text('自定义语音服务'),
+        actions: [
+          IconButton(
+            tooltip: '保存设置',
+            onPressed: _saving ? null : _save,
+            icon: const Icon(Icons.save_outlined),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: SingleChildScrollView(
+          controller: _scroll,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: EdgeInsets.fromLTRB(
+            16,
+            12,
+            16,
+            24 + MediaQuery.paddingOf(context).bottom,
+          ),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
@@ -1008,10 +1000,18 @@ class _CustomTtsSettingsPageState extends State<CustomTtsSettingsPage> {
                             leading:
                                 const AppSettingIcon(Icons.graphic_eq_rounded),
                             title: const Text('选择 Azure 音色'),
-                            subtitle: Text(
-                              matchedVoice != null
-                                  ? '${matchedVoice.name} · ${matchedVoice.locale}'
-                                  : '共 ${_azureVoices.length} 个可用音色，点击选择',
+                            subtitle: ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: _voice,
+                              builder: (_, value, __) {
+                                final matchedVoice = _azureVoices
+                                    .where((voice) => voice.id == value.text)
+                                    .firstOrNull;
+                                return Text(
+                                  matchedVoice != null
+                                      ? '${matchedVoice.name} · ${matchedVoice.locale}'
+                                      : '共 ${_azureVoices.length} 个可用音色，点击选择',
+                                );
+                              },
                             ),
                             trailing: const Icon(Icons.chevron_right_rounded),
                             onTap: _saving ? null : _pickAzureVoice,
@@ -1175,7 +1175,28 @@ class _CustomTtsSettingsPageState extends State<CustomTtsSettingsPage> {
           ),
         ),
       ),
-        ),
+    );
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        _endpoint,
+        _region,
+        _voice,
+        _name,
+        _locale,
+        _zhVoice,
+        _jaVoice,
+        _koVoice,
+        _credential,
+      ]),
+      child: scaffold,
+      builder: (context, child) {
+        final dirty = _isDirty;
+        return PopScope(
+          canPop: !dirty && !_saving,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) unawaited(_confirmDiscardAndPop());
+          },
+          child: child!,
         );
       },
     );

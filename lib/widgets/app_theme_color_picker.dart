@@ -243,7 +243,7 @@ class _AppThemeColorSectionState extends State<AppThemeColorSection> {
 
         // 2. Color Wheel & Tonal bar smoothly expands when _wheelExpanded is true
         AnimatedSize(
-          duration: const Duration(milliseconds: 280),
+          duration: AppMotion.duration(context, 280),
           curve: Curves.easeOutCubic,
           child: _wheelExpanded
               ? Padding(
