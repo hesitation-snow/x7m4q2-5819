@@ -1579,7 +1579,7 @@ class _CommentsPageState extends State<CommentsPage> {
         children: [
           if (loggedIn && item.dynamicId > 0) ...[
             M3OptionTile(
-              title: item.liked ? '已点赞（点击取消）' : '点赞此动态',
+              title: item.liked ? '已点赞' : '点赞此动态',
               icon: item.liked
                   ? Icons.thumb_up_rounded
                   : Icons.thumb_up_outlined,
@@ -1590,7 +1590,7 @@ class _CommentsPageState extends State<CommentsPage> {
               },
             ),
             M3OptionTile(
-              title: item.favorited ? '已收藏（点击取消）' : '收藏此动态',
+              title: item.favorited ? '已收藏' : '收藏此动态',
               icon: item.favorited
                   ? Icons.star_rounded
                   : Icons.star_outline_rounded,

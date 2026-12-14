@@ -250,6 +250,11 @@ void main() {
         .toList();
     expect(actualNames, expectedOrder);
 
+    final equippedRect = tester.getRect(find.byTooltip('已佩戴一'));
+    final unequippedRect = tester.getRect(find.byTooltip('未佩戴一'));
+    expect(equippedRect.height, unequippedRect.height);
+    expect(equippedRect.center.dy, closeTo(unequippedRect.center.dy, 0.01));
+
     await tester.tap(find.byTooltip('未佩戴三'));
     await tester.pump();
     expect(find.text('未佩戴三'), findsOneWidget);

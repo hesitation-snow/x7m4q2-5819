@@ -950,6 +950,7 @@ class _UserProfilePageState extends State<UserProfilePage>
                     text: item.displayContent,
                     emojiUrls: _emojiUrls,
                   ),
+                _mediaGallery(item.media),
                 if (hasBook)
                   InkWell(
                     onTap: () => Navigator.push(
@@ -986,7 +987,6 @@ class _UserProfilePageState extends State<UserProfilePage>
                       ),
                     ),
                   ),
-                _mediaGallery(item.media),
                 const SizedBox(height: 6),
                 Row(
                   children: [
@@ -1115,7 +1115,7 @@ class _UserProfilePageState extends State<UserProfilePage>
           ),
           if (loggedIn) ...[
             M3OptionTile(
-              title: liked ? '已点赞（点击取消）' : '点赞此动态',
+              title: liked ? '已点赞' : '点赞此动态',
               icon: liked ? Icons.thumb_up_rounded : Icons.thumb_up_outlined,
               selected: liked,
               onTap: () async {
@@ -1139,7 +1139,7 @@ class _UserProfilePageState extends State<UserProfilePage>
               },
             ),
             M3OptionTile(
-              title: favorited ? '已收藏（点击取消）' : '收藏此动态',
+              title: favorited ? '已收藏' : '收藏此动态',
               icon: favorited ? Icons.star_rounded : Icons.star_outline_rounded,
               selected: favorited,
               onTap: () async {

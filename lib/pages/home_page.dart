@@ -3048,6 +3048,7 @@ class _MyTabState extends State<MyTab> {
       child: Wrap(
         spacing: 8,
         runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: medals.map((medal) {
           final imageUrl = normalizeMedalImageUrl(medal.image);
           final imageProvider = YomiruMedalCache.providerOrNull(imageUrl);
@@ -3066,19 +3067,19 @@ class _MyTabState extends State<MyTab> {
               label: medal.name.isEmpty ? '勋章' : medal.name,
               child: GestureDetector(
                 onTap: () => _showMedalName(medal.name),
-                child: medal.equipped
-                    ? Container(
-                        padding: const EdgeInsets.all(1.5),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: scheme.primary.withValues(alpha: 0.72),
-                            width: 1.5,
-                          ),
-                        ),
-                        child: avatar,
-                      )
-                    : avatar,
+                child: Container(
+                  padding: const EdgeInsets.all(1.5),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: medal.equipped
+                          ? scheme.primary.withValues(alpha: 0.72)
+                          : Colors.transparent,
+                      width: 1.5,
+                    ),
+                  ),
+                  child: avatar,
+                ),
               ),
             ),
           );

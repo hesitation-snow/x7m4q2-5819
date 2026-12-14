@@ -63,11 +63,15 @@ void main() {
             brightness);
         expect(find.text('2 部作品 · 默认顺序'), findsOneWidget);
         expect(find.byType(ChoiceChip), findsNothing);
+        final sourceRect =
+            tester.getRect(find.widgetWithText(TextButton, '本机书架'));
+        final searchRect = tester.getRect(find.byTooltip('书架内搜索'));
+        final filterRect = tester.getRect(find.byTooltip('筛选与排序'));
+        expect(searchRect.left, greaterThanOrEqualTo(sourceRect.right - 0.5));
+        expect(searchRect.right, lessThanOrEqualTo(filterRect.left + 0.5));
         if (embedded) {
           expect(find.text('书架'), findsOneWidget);
           final titleRect = tester.getRect(find.text('书架'));
-          final sourceRect =
-              tester.getRect(find.widgetWithText(TextButton, '本机书架'));
           expect(sourceRect.left, greaterThan(titleRect.right));
           final actionsRect = tester
               .getRect(find.byKey(const ValueKey('shelf-toolbar-actions')));

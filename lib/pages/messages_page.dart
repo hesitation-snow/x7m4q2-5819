@@ -660,25 +660,7 @@ class _MessagesPageState extends State<_MessagesPageBody>
     final canOpen = _canOpen(item);
 
     // 点赞目标文案解析
-    final targetType = item.targetType.toLowerCase();
-    final String targetName;
-    if (targetType.contains('paragraph')) {
-      targetName = '你的段评';
-    } else if (targetType.contains('comment') || targetType.contains('reply')) {
-      targetName = '你的评论';
-    } else if (targetType.contains('book')) {
-      targetName = '你的书评';
-    } else if (item.targetDynamicId > 0 && item.targetCommentId == 0) {
-      targetName = '你的动态';
-    } else if (item.targetCommentId > 0) {
-      targetName = '你的评论';
-    } else if (item.targetChapterId > 0) {
-      targetName = '你的段评';
-    } else if (item.targetBookId > 0) {
-      targetName = '你的书评';
-    } else {
-      targetName = '你的内容';
-    }
+    final targetName = resolveLikeTargetLabel(item);
 
     final users = item.likeUsers;
     final firstUser = users.isNotEmpty ? users.first : null;
@@ -1471,4 +1453,70 @@ class _MessagesPageState extends State<_MessagesPageBody>
     }
     return '${local.year}-${two(local.month)}-${two(local.day)}';
   }
+}
+
+@visibleForTesting
+String resolveLikeTargetLabel(LKMessageItem item) {
+  final targetType = item.targetType.trim().toLowerCase();
+  final kind =
+      '${item.messageKind} ${item.categoryCode} ${item.jumpType} ${item.jumpTarget}'
+          .toLowerCase();
+  final titleHint = item.title == '收到的赞' ? '' : item.title;
+  final zhHints = '${item.categoryText} $titleHint ${item.targetType}';
+  final urls = '${item.targetUrl} ${item.contentTargetUrl}'.toLowerCase();
+  final hasCommentId = item.targetCommentId > 0 ||
+      item.targetReplyId > 0 ||
+      item.rootCommentId > 0;
+
+  if (targetType.contains('paragraph') ||
+      kind.contains('paragraph') ||
+      zhHints.contains('段评') ||
+      zhHints.contains('章节评论')) {
+    return '你的段评';
+  }
+  if (zhHints.contains('书评') ||
+      targetType.contains('book_comment') ||
+      targetType.contains('book_review') ||
+      targetType.contains('review') ||
+      kind.contains('book_comment') ||
+      kind.contains('book_review')) {
+    return '你的书评';
+  }
+  if (targetType.contains('comment') ||
+      targetType.contains('reply') ||
+      kind.contains('comment') ||
+      kind.contains('reply') ||
+      zhHints.contains('评论') ||
+      zhHints.contains('回复') ||
+      hasCommentId ||
+      urls.contains('comment') ||
+      urls.contains('reply')) {
+    if (item.targetDynamicId == 0 &&
+        item.targetChapterId == 0 &&
+        item.targetBookId > 0 &&
+        targetType.contains('book')) {
+      return '你的书评';
+    }
+    return '你的评论';
+  }
+  if (targetType.contains('dynamic') ||
+      targetType.contains('activity') ||
+      targetType.contains('feed') ||
+      targetType.contains('moment') ||
+      targetType.contains('post') ||
+      kind.contains('dynamic') ||
+      kind.contains('activity') ||
+      zhHints.contains('动态') ||
+      item.targetDynamicId > 0 ||
+      urls.contains('/activity/') ||
+      urls.contains('/dynamic/')) {
+    return '你的动态';
+  }
+  if (item.targetChapterId > 0) {
+    return '你的段评';
+  }
+  if (targetType.contains('book') || item.targetBookId > 0) {
+    return '你的书评';
+  }
+  return '你的内容';
 }

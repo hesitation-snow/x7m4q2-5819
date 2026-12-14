@@ -21,6 +21,9 @@ class YomiruAvatarCache {
       ResizeImage(CachedNetworkImageProvider(url, cacheManager: manager),
           width: 128, height: 128, policy: ResizeImagePolicy.fit);
 
+  static ImageProvider originalProvider(String url) =>
+      CachedNetworkImageProvider(url, cacheManager: manager);
+
   static ImageProvider? providerOrNull(String url) {
     if (LKStore.dataSaverMode.value || url.trim().isEmpty) return null;
     return provider(url);
@@ -51,6 +54,9 @@ class YomiruMedalCache {
   static ImageProvider provider(String url) =>
       ResizeImage(CachedNetworkImageProvider(url, cacheManager: manager),
           width: 128, height: 128, policy: ResizeImagePolicy.fit);
+
+  static ImageProvider originalProvider(String url) =>
+      CachedNetworkImageProvider(url, cacheManager: manager);
 
   static ImageProvider? providerOrNull(String url) {
     if (LKStore.dataSaverMode.value || url.trim().isEmpty) return null;

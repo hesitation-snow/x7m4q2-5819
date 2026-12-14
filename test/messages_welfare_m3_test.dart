@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yomiru/api/lk_api.dart';
 import 'package:yomiru/api/lk_client.dart';
+import 'package:yomiru/api/models.dart';
 import 'package:yomiru/pages/dm_chat_page.dart';
 import 'package:yomiru/pages/messages_page.dart';
 import 'package:yomiru/pages/welfare_page.dart';
@@ -206,5 +207,79 @@ void main() {
     expect(find.descendant(of: cardFor('未读较多'), matching: find.text('99+')),
         findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  test('resolveLikeTargetLabel classifies dynamic, comment, reply, paragraph, book review and empty fallback',
+      () {
+    expect(
+      resolveLikeTargetLabel(
+        LKMessageItem.fromJson({'target_dynamic_id': 10}, type: 'like'),
+      ),
+      '你的动态',
+    );
+    expect(
+      resolveLikeTargetLabel(
+        LKMessageItem.fromJson({
+          'target_dynamic_id': 10,
+          'target': {'comment_id': 99},
+        }, type: 'like'),
+      ),
+      '你的评论',
+    );
+    expect(
+      resolveLikeTargetLabel(
+        LKMessageItem.fromJson({
+          'target_dynamic_id': 10,
+          'reply_id': 88,
+        }, type: 'like'),
+      ),
+      '你的评论',
+    );
+    expect(
+      resolveLikeTargetLabel(
+        LKMessageItem.fromJson({'message_kind': 'comment_like'}, type: 'like'),
+      ),
+      '你的评论',
+    );
+    expect(
+      resolveLikeTargetLabel(
+        LKMessageItem.fromJson({'category_text': '赞了你的评论'}, type: 'like'),
+      ),
+      '你的评论',
+    );
+    expect(
+      resolveLikeTargetLabel(
+        LKMessageItem.fromJson({'target_url': '/dynamic/55'}, type: 'like'),
+      ),
+      '你的动态',
+    );
+    expect(
+      resolveLikeTargetLabel(
+        LKMessageItem.fromJson(
+            {'target_url': '/dynamic/55?comment_id=77'}, type: 'like'),
+      ),
+      '你的评论',
+    );
+    expect(
+      resolveLikeTargetLabel(
+        LKMessageItem.fromJson(
+            {'target_type': 'paragraph', 'target_chapter_id': 5},
+            type: 'like'),
+      ),
+      '你的段评',
+    );
+    expect(
+      resolveLikeTargetLabel(
+        LKMessageItem.fromJson(
+            {'target_type': 'book_review', 'target_book_id': 7}, type: 'like'),
+      ),
+      '你的书评',
+    );
+    expect(
+      resolveLikeTargetLabel(
+        LKMessageItem.fromJson(<String, dynamic>{}, type: 'like'),
+      ),
+      '你的内容',
+    );
   });
 }

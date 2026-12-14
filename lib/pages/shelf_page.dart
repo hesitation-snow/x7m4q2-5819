@@ -659,6 +659,26 @@ class _ShelfPageState extends State<ShelfPage> {
     );
   }
 
+  Widget _shelfSearchButton() {
+    final scheme = Theme.of(context).colorScheme;
+    return IconButton(
+      tooltip: _searchingShelf ? '关闭书架搜索' : '书架内搜索',
+      color: _searchingShelf ? scheme.primary : null,
+      icon: Icon(
+        _searchingShelf ? Icons.search_off_rounded : Icons.search_rounded,
+      ),
+      onPressed: () {
+        setState(() {
+          _searchingShelf = !_searchingShelf;
+          if (!_searchingShelf) {
+            _shelfSearchController.clear();
+            _shelfQuery = '';
+          }
+        });
+      },
+    );
+  }
+
   Widget _viewModeButton() => GestureDetector(
         onLongPress: () => showGridColumnsSheet(context),
         child: IconButton(
@@ -676,7 +696,7 @@ class _ShelfPageState extends State<ShelfPage> {
   Widget _shelfTitle({bool compact = false}) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 8, vertical: 4),
+      padding: EdgeInsets.only(right: compact ? 4 : 6, top: 4, bottom: 4),
       child: Text(
         '书架',
         style: TextStyle(
@@ -717,44 +737,39 @@ class _ShelfPageState extends State<ShelfPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+            padding: EdgeInsets.fromLTRB(widget.embedded ? 16 : 8, 12, 8, 4),
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 48),
               child: Row(
                 children: [
-                  if (widget.embedded) _shelfTitle(),
                   Expanded(
                     child: Align(
-                      alignment: Alignment.centerRight,
+                      alignment: Alignment.centerLeft,
                       child: FittedBox(
-                        key: const ValueKey('shelf-toolbar-actions'),
                         fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
+                        alignment: Alignment.centerLeft,
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            IconButton(
-                              tooltip: _searchingShelf ? '关闭书架搜索' : '书架内搜索',
-                              visualDensity: VisualDensity.compact,
-                              icon: Icon(_searchingShelf
-                                  ? Icons.search_off_rounded
-                                  : Icons.search_rounded),
-                              onPressed: () {
-                                setState(() {
-                                  _searchingShelf = !_searchingShelf;
-                                  if (!_searchingShelf) {
-                                    _shelfSearchController.clear();
-                                    _shelfQuery = '';
-                                  }
-                                });
-                              },
-                            ),
+                            if (widget.embedded) _shelfTitle(),
                             _shelfSourceButton(),
-                            _shelfFilterButton(),
-                            _viewModeButton(),
                           ],
                         ),
                       ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  FittedBox(
+                    key: const ValueKey('shelf-toolbar-actions'),
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _shelfSearchButton(),
+                        _shelfFilterButton(),
+                        _viewModeButton(),
+                      ],
                     ),
                   ),
                 ],
@@ -763,9 +778,10 @@ class _ShelfPageState extends State<ShelfPage> {
           ),
           if (_searchingShelf)
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: TextField(
                 controller: _shelfSearchController,
+                autofocus: true,
                 onChanged: (value) => setState(() => _shelfQuery = value),
                 decoration: InputDecoration(
                   hintText: '在书架中筛选书名或作者',
@@ -785,7 +801,7 @@ class _ShelfPageState extends State<ShelfPage> {
               ),
             ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
             child: Align(alignment: Alignment.centerLeft, child: summary),
           ),
         ],

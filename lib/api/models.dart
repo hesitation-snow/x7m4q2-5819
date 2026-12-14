@@ -2970,8 +2970,11 @@ class LKMessageItem {
       return 0;
     }
 
-    final urlCommentId = idFromUrl(RegExp(r'[?&]comment_id=(\d+)'));
-    final urlReplyId = idFromUrl(RegExp(r'[?&]reply_id=(\d+)'));
+    final urlCommentId = firstPositiveId([
+      idFromUrl(RegExp(r'[?&]comment_?[iI]d=(\d+)')),
+      idFromUrl(RegExp(r'#comment[-_]?(\d+)')),
+    ]);
+    final urlReplyId = idFromUrl(RegExp(r'[?&]reply_?[iI]d=(\d+)'));
 
     final unreadValue = j['unread'];
     final unread = unreadValue != null
@@ -3056,9 +3059,18 @@ class LKMessageItem {
             '')
         .toString();
 
-    final resolvedTargetType =
-        (j['target_type'] ?? j['targetType'] ?? target['type'] ?? jumpType)
-            .toString();
+    final resolvedTargetType = (j['target_type'] ??
+            j['targetType'] ??
+            j['like_type'] ??
+            j['object_type'] ??
+            j['entity_type'] ??
+            j['biz_type'] ??
+            j['sub_type'] ??
+            target['target_type'] ??
+            target['type'] ??
+            target['kind'] ??
+            jumpType)
+        .toString();
 
     final rawQuoteText = (j['quote_text'] ??
             j['target_text'] ??
@@ -3125,27 +3137,33 @@ class LKMessageItem {
       ]),
       targetDynamicId: firstPositiveId([
         j['target_dynamic_id'],
+        j['dynamic_id'],
         target['dynamic_id'],
         dynamicItem['dynamic_id'],
         dynamicItem['id'],
         if (jumpType == 'dynamic' || jumpType == 'activity') jumpValue,
-        idFromUrl(RegExp(r'/activity/(\d+)')),
+        idFromUrl(RegExp(r'/(?:activity|dynamic)/(\d+)')),
       ]),
       targetCommentId: firstPositiveId([
         j['target_comment_id'],
+        j['comment_id'],
+        target['comment_id'],
         comment['comment_id'],
         comment['id'],
-        if (jumpType == 'comment') jumpValue,
+        if (jumpType == 'comment' || jumpType == 'reply') jumpValue,
         urlCommentId,
       ]),
       targetReplyId: firstPositiveId([
         j['target_reply_id'],
+        j['reply_id'],
+        target['reply_id'],
         reply['reply_id'],
         reply['id'],
         urlReplyId,
       ]),
       rootCommentId: firstPositiveId([
         j['root_comment_id'],
+        target['root_comment_id'],
         rootComment['comment_id'],
         rootComment['id'],
         urlCommentId,

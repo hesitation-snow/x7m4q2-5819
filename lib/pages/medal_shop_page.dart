@@ -779,6 +779,99 @@ class _MedalShopPageState extends State<_MedalShopPageBody>
         ),
       );
 
+  Future<void> _previewMedal({
+    required String name,
+    required String description,
+    required String price,
+    required bool isTask,
+    required String imageUrl,
+  }) async {
+    if (imageUrl.isEmpty) return;
+    final detailText = [
+      if (description.isNotEmpty) description,
+      if (!isTask && price.isNotEmpty) '$price 轻币 · 永久有效',
+    ].join(' · ');
+    await showDialog<void>(
+      context: context,
+      animationStyle: AppMotion.style(context),
+      builder: (dialogContext) {
+        final scheme = Theme.of(dialogContext).colorScheme;
+        return Dialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: IconButton(
+                      tooltip: '关闭',
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () => Navigator.pop(dialogContext),
+                    ),
+                  ),
+                  Container(
+                    width: 200,
+                    height: 200,
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest
+                          .withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: InteractiveViewer(
+                      minScale: 1.0,
+                      maxScale: 3.0,
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Image(
+                          image: YomiruMedalCache.originalProvider(imageUrl),
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => Icon(
+                            Icons.military_tech_outlined,
+                            size: 72,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    name.isEmpty ? '未命名勋章' : name,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(dialogContext)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  if (detailText.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      detailText,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(dialogContext)
+                          .textTheme
+                          .bodySmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _medalTile(Map<String, dynamic> item, {required bool task}) {
     final isTask = task ||
         _id(item, const ['task_id', 'taskId']) > 0 ||
@@ -813,16 +906,36 @@ class _MedalShopPageState extends State<_MedalShopPageBody>
                 ? '领取'
                 : '未达成'
             : '兑换';
+    final imageProvider = YomiruMedalCache.providerOrNull(image);
+    final leadingAvatar = CircleAvatar(
+      radius: 26,
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+      backgroundImage: imageProvider,
+      child: imageProvider == null
+          ? const Icon(Icons.military_tech_outlined)
+          : null,
+    );
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-      leading: CircleAvatar(
-        radius: 26,
-        backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
-        backgroundImage: YomiruMedalCache.providerOrNull(image),
-        child: YomiruMedalCache.providerOrNull(image) == null
-            ? const Icon(Icons.military_tech_outlined)
-            : null,
-      ),
+      leading: image.isEmpty
+          ? leadingAvatar
+          : Tooltip(
+              message: '查看大图',
+              child: Semantics(
+                button: true,
+                label: '预览勋章图标',
+                child: GestureDetector(
+                  onTap: () => _previewMedal(
+                    name: name,
+                    description: description,
+                    price: price,
+                    isTask: isTask,
+                    imageUrl: image,
+                  ),
+                  child: leadingAvatar,
+                ),
+              ),
+            ),
       title: Text(name.isEmpty ? '未命名勋章' : name,
           maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: Text([

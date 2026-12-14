@@ -1299,6 +1299,7 @@ class _DynamicPageState extends State<DynamicPage> {
                                               text: d.displayContent,
                                               emojiUrls: _emojiUrls,
                                             ),
+                                            _mediaGallery(d.media),
                                             if (hasBook)
                                               InkWell(
                                                 onTap: () => Navigator.push(
@@ -1347,117 +1348,118 @@ class _DynamicPageState extends State<DynamicPage> {
                                                   ]),
                                                 ),
                                               ),
-                                            _mediaGallery(d.media),
                                             const SizedBox(height: 6),
-                                            Row(children: [
-                                              Expanded(
-                                                child: Row(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: [
-                                                    Flexible(
-                                                      child: Text(
-                                                          '赞 ${d.likeCount} · 评论 ${d.commentCount}',
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style: TextStyle(
+                                            Builder(builder: (context) {
+                                              final scheme =
+                                                  Theme.of(context).colorScheme;
+                                              final liked = _likeActions[
+                                                      d.dynamicId] ??
+                                                  DynamicLikeState.resolve(
+                                                    d,
+                                                    _likeFallback,
+                                                    authenticated: LKClient
+                                                            .shared
+                                                            .session
+                                                            .isLoggedIn &&
+                                                        !_showingCachedFeed,
+                                                  );
+                                              return Row(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.center,
+                                                children: [
+                                                  Expanded(
+                                                    child: Row(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .center,
+                                                      children: [
+                                                        if (d.dynamicId > 0 &&
+                                                            LKClient
+                                                                .shared
+                                                                .session
+                                                                .isLoggedIn)
+                                                          Tooltip(
+                                                            message: liked
+                                                                ? '取消点赞'
+                                                                : '点赞',
+                                                            child: Semantics(
+                                                              button: true,
+                                                              label: liked
+                                                                  ? '取消点赞'
+                                                                  : '点赞',
+                                                              child: InkWell(
+                                                                borderRadius:
+                                                                    BorderRadius
+                                                                        .circular(
+                                                                            12),
+                                                                onTap: () {
+                                                                  unawaited(
+                                                                      _performDynamicLikeToggle(
+                                                                    d,
+                                                                    liked:
+                                                                        liked,
+                                                                    revision: LKClient
+                                                                        .sessionRev
+                                                                        .value,
+                                                                  ));
+                                                                },
+                                                                child: Padding(
+                                                                  padding:
+                                                                      const EdgeInsets
+                                                                          .fromLTRB(
+                                                                          0,
+                                                                          4,
+                                                                          5,
+                                                                          4),
+                                                                  child: Icon(
+                                                                    liked
+                                                                        ? Icons
+                                                                            .thumb_up_rounded
+                                                                        : Icons
+                                                                            .thumb_up_outlined,
+                                                                    size: 15,
+                                                                    color: liked
+                                                                        ? scheme
+                                                                            .primary
+                                                                        : scheme
+                                                                            .onSurfaceVariant,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        Flexible(
+                                                          child: Text(
+                                                            '赞 ${d.likeCount} · 评论 ${d.commentCount}',
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: TextStyle(
                                                               fontSize: 12,
-                                                              color: Theme.of(
-                                                                      context)
-                                                                  .colorScheme
-                                                                  .onSurfaceVariant)),
-                                                    ),
-                                                    if (d.dynamicId > 0 &&
-                                                        LKClient.shared.session
-                                                            .isLoggedIn) ...[
-                                                      const SizedBox(width: 2),
-                                                      IconButton(
-                                                        tooltip: '点赞',
-                                                        visualDensity:
-                                                            VisualDensity
-                                                                .compact,
-                                                        style: IconButton
-                                                            .styleFrom(
-                                                          tapTargetSize:
-                                                              MaterialTapTargetSize
-                                                                  .shrinkWrap,
-                                                        ),
-                                                        padding:
-                                                            EdgeInsets.zero,
-                                                        constraints:
-                                                            const BoxConstraints(
-                                                                minWidth: 24,
-                                                                minHeight: 24),
-                                                        icon: Icon(
-                                                          (_likeActions[d
-                                                                      .dynamicId] ??
-                                                                  DynamicLikeState.resolve(
-                                                                      d,
-                                                                      _likeFallback,
-                                                                      authenticated: LKClient
-                                                                              .shared
-                                                                              .session
-                                                                              .isLoggedIn &&
-                                                                          !_showingCachedFeed))
-                                                              ? Icons
-                                                                  .thumb_up_rounded
-                                                              : Icons
-                                                                  .thumb_up_outlined,
-                                                          size: 15,
-                                                          color: (_likeActions[d
-                                                                      .dynamicId] ??
-                                                                  DynamicLikeState.resolve(
-                                                                      d,
-                                                                      _likeFallback,
-                                                                      authenticated: LKClient
-                                                                              .shared
-                                                                              .session
-                                                                              .isLoggedIn &&
-                                                                          !_showingCachedFeed))
-                                                              ? Theme.of(
-                                                                      context)
-                                                                  .colorScheme
-                                                                  .primary
-                                                              : Theme.of(
-                                                                      context)
-                                                                  .colorScheme
+                                                              color: scheme
                                                                   .onSurfaceVariant,
+                                                            ),
+                                                          ),
                                                         ),
-                                                        onPressed: () {
-                                                          final liked = _likeActions[
-                                                                  d.dynamicId] ??
-                                                              DynamicLikeState.resolve(
-                                                                  d,
-                                                                  _likeFallback,
-                                                                  authenticated: LKClient
-                                                                          .shared
-                                                                          .session
-                                                                          .isLoggedIn &&
-                                                                      !_showingCachedFeed);
-                                                          unawaited(
-                                                              _performDynamicLikeToggle(
-                                                            d,
-                                                            liked: liked,
-                                                            revision: LKClient
-                                                                .sessionRev
-                                                                .value,
-                                                          ));
-                                                        },
-                                                      ),
-                                                    ],
-                                                  ],
-                                                ),
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Text(_shortTime(d.time),
-                                                  maxLines: 1,
-                                                  style: TextStyle(
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Text(
+                                                    _shortTime(d.time),
+                                                    maxLines: 1,
+                                                    style: TextStyle(
                                                       fontSize: 12,
-                                                      color: Theme.of(context)
-                                                          .colorScheme
-                                                          .onSurfaceVariant)),
-                                            ]),
+                                                      color: scheme
+                                                          .onSurfaceVariant,
+                                                    ),
+                                                  ),
+                                                ],
+                                              );
+                                            }),
                                           ],
                                         ),
                                       ),
@@ -1791,7 +1793,7 @@ class _DynamicPageState extends State<DynamicPage> {
               ),
               if (loggedIn) ...[
                 M3OptionTile(
-                  title: liked ? '已点赞（点击取消）' : '点赞此动态',
+                  title: liked ? '已点赞' : '点赞此动态',
                   icon:
                       liked ? Icons.thumb_up_rounded : Icons.thumb_up_outlined,
                   selected: liked,
@@ -1807,7 +1809,7 @@ class _DynamicPageState extends State<DynamicPage> {
                         },
                 ),
                 M3OptionTile(
-                  title: favorited ? '已收藏（点击取消）' : '收藏此动态',
+                  title: favorited ? '已收藏' : '收藏此动态',
                   icon: favorited
                       ? Icons.star_rounded
                       : Icons.star_outline_rounded,

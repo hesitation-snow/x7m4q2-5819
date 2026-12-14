@@ -238,6 +238,12 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: DynamicPage()));
       await tester.pumpAndSettle();
 
+      final likeRect = tester.getRect(find.byTooltip('点赞').first);
+      final statsRect = tester.getRect(find.text('赞 0 · 评论 0').first);
+      expect(likeRect.right, lessThanOrEqualTo(statsRect.left + 0.5));
+      expect((likeRect.center.dy - statsRect.center.dy).abs(),
+          lessThanOrEqualTo(2.0));
+
       // 1. Others' dynamic must NOT show '删除动态'.
       await tester.longPress(find.text('别人的测试动态'));
       await tester.pumpAndSettle();
@@ -295,6 +301,77 @@ void main() {
       expect(deleteCalls, [101, 101, 101]);
       expect(find.text('我发布的测试动态'), findsNothing);
       expect(find.text('别人的测试动态'), findsOneWidget);
+    });
+
+    testWidgets(
+        'renders media above quoted book card and omits 点击取消 hint in action sheet',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      LKApi.client = LKClient.forTesting(
+        httpClient: MockClient((request) async {
+          final path = request.url.path;
+          if (path.endsWith('/api/dynamic/get-feed-v1')) {
+            return _okJson({
+              'list': [
+                {
+                  'dynamic_id': 888,
+                  'author_uid': 7,
+                  'nickname': '测试作者',
+                  'content': '带图带引用的动态',
+                  'media': [
+                    {
+                      'url': 'https://api.lightnovel.fun/upload-files/test.jpg',
+                      'width': 400,
+                      'height': 300,
+                    },
+                  ],
+                  'target_brief': {
+                    'book_id': 123,
+                    'title': '被引用的轻小说标题',
+                  },
+                  'interaction_state': {'liked': true, 'favorited': true},
+                },
+              ],
+              'has_more': false,
+            });
+          }
+          if (path.endsWith('/api/dynamic/get-detail-v1')) {
+            return _okJson({
+              'dynamic': {
+                'dynamic_id': 888,
+                'interaction_state': {'liked': true, 'favorited': true},
+              },
+            });
+          }
+          return _okJson({});
+        }),
+      );
+      _setSession(uid: 7, securityKey: 'sec-7');
+
+      await tester.pumpWidget(const MaterialApp(home: DynamicPage()));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final mediaRect = tester.getRect(find.byType(GestureDetector).first);
+      // 定位图片与书籍卡片的垂直顺序：图片区域应高于“被引用的轻小说标题”所在区块。
+      final mediaGallery = find.byWidgetPredicate(
+        (w) => w is GestureDetector && w.onTap != null && w.child is ClipRRect,
+      );
+      final bookTitleFinder = find.text('被引用的轻小说标题');
+      expect(mediaGallery, findsWidgets);
+      expect(bookTitleFinder, findsOneWidget);
+      final galleryRect = tester.getRect(mediaGallery.last);
+      final bookRect = tester.getRect(bookTitleFinder);
+      expect(galleryRect.bottom, lessThanOrEqualTo(bookRect.top + 8.0));
+      expect(mediaRect.height, greaterThan(0));
+
+      await tester.longPress(find.text('带图带引用的动态'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(M3MenuSheet), findsOneWidget);
+      expect(find.text('已点赞'), findsOneWidget);
+      expect(find.text('已收藏'), findsOneWidget);
+      expect(find.textContaining('点击取消'), findsNothing);
     });
 
     testWidgets('deleting the last dynamic transitions cleanly to empty state',
