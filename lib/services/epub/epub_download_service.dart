@@ -1385,22 +1385,73 @@ class EpubDownloadService {
         exportAsTxt: isTxt,
       );
       final outputPath = '${exportsDir.path}/$fileName';
-      _activePackagingOutputPath = outputPath;
+      final tempOutputPath = '$outputPath.tmp';
+      _activePackagingOutputPath = tempOutputPath;
 
-      if (isTxt) {
+      try {
+        if (isTxt) {
+          currentTask.value = currentTask.value?.copyWith(
+            phase: EpubTaskPhase.packaging,
+            statusMessage: '正在生成 TXT 文本…',
+            speedText: '',
+            currentIllustrationIndex: 0,
+            currentIllustrationTotal: 0,
+          );
+
+          if (_isCanceledFlag || _isPausedFlag) return;
+          final sizeBytes = await _buildTxtFile(
+            task,
+            taskDir,
+            tempOutputPath,
+            shouldAbort: () => _isCanceledFlag || _isPausedFlag,
+          );
+
+          if (_isCanceledFlag || _isPausedFlag) return;
+          await _commitTempOutputFile(tempOutputPath, outputPath);
+          // 阶段 4: TXT 制作完成
+          currentTask.value = currentTask.value?.copyWith(
+            phase: EpubTaskPhase.completed,
+            statusMessage: '制作完成',
+            outputPath: outputPath,
+            outputSizeBytes: sizeBytes,
+          );
+
+          await _checkpointTail;
+          _resetImageTaskState();
+          await _deleteTaskDirectory(task.bookId, ownerUid: task.ownerUid);
+          return;
+        }
+
         currentTask.value = currentTask.value?.copyWith(
           phase: EpubTaskPhase.packaging,
-          statusMessage: '正在生成 TXT 文本…',
+          statusMessage: '正在打包 EPUB 3 容器…',
           speedText: '',
           currentIllustrationIndex: 0,
           currentIllustrationTotal: 0,
         );
 
         if (_isCanceledFlag || _isPausedFlag) return;
-        final sizeBytes = await _buildTxtFile(task, taskDir, outputPath);
+        final buildContext = EpubBuildContext(
+          taskDir: taskDir.path,
+          outputPath: tempOutputPath,
+          bookId: task.bookId,
+          bookTitle: effectiveTitle,
+          authorName: task.authorName,
+          summary: task.summary,
+          publisherUid: task.publisherUid,
+          exporterUid: task.ownerUid,
+          includeIllustrations: task.options.includeIllustrations,
+          exportIncomplete: task.options.exportIncomplete,
+          chapters: task.chapters,
+          completedChapterIds: task.completedChapterIds.toList(),
+          coverImagePath: task.customCoverPath,
+        );
+
+        final sizeBytes = await EpubBuilder.packageInIsolate(buildContext);
 
         if (_isCanceledFlag || _isPausedFlag) return;
-        // 阶段 4: TXT 制作完成
+        await _commitTempOutputFile(tempOutputPath, outputPath);
+        // 阶段 4: 完成
         currentTask.value = currentTask.value?.copyWith(
           phase: EpubTaskPhase.completed,
           statusMessage: '制作完成',
@@ -1411,48 +1462,12 @@ class EpubDownloadService {
         await _checkpointTail;
         _resetImageTaskState();
         await _deleteTaskDirectory(task.bookId, ownerUid: task.ownerUid);
-        return;
+      } finally {
+        final tempFile = File(tempOutputPath);
+        if (await tempFile.exists()) {
+          await tempFile.delete().catchError((_) => tempFile);
+        }
       }
-
-      currentTask.value = currentTask.value?.copyWith(
-        phase: EpubTaskPhase.packaging,
-        statusMessage: '正在打包 EPUB 3 容器…',
-        speedText: '',
-        currentIllustrationIndex: 0,
-        currentIllustrationTotal: 0,
-      );
-
-      if (_isCanceledFlag || _isPausedFlag) return;
-      final buildContext = EpubBuildContext(
-        taskDir: taskDir.path,
-        outputPath: outputPath,
-        bookId: task.bookId,
-        bookTitle: effectiveTitle,
-        authorName: task.authorName,
-        summary: task.summary,
-        publisherUid: task.publisherUid,
-        exporterUid: task.ownerUid,
-        includeIllustrations: task.options.includeIllustrations,
-        exportIncomplete: task.options.exportIncomplete,
-        chapters: task.chapters,
-        completedChapterIds: task.completedChapterIds.toList(),
-        coverImagePath: task.customCoverPath,
-      );
-
-      final sizeBytes = await EpubBuilder.packageInIsolate(buildContext);
-
-      if (_isCanceledFlag || _isPausedFlag) return;
-      // 阶段 4: 完成
-      currentTask.value = currentTask.value?.copyWith(
-        phase: EpubTaskPhase.completed,
-        statusMessage: '制作完成',
-        outputPath: outputPath,
-        outputSizeBytes: sizeBytes,
-      );
-
-      await _checkpointTail;
-      _resetImageTaskState();
-      await _deleteTaskDirectory(task.bookId, ownerUid: task.ownerUid);
     } catch (e) {
       if (_isCanceledFlag || _isPausedFlag) return;
       currentTask.value = currentTask.value?.copyWith(
@@ -1464,18 +1479,33 @@ class EpubDownloadService {
     }
   }
 
+  static Future<void> _commitTempOutputFile(
+      String tempPath, String finalPath) async {
+    final tempFile = File(tempPath);
+    if (!await tempFile.exists()) {
+      throw FileSystemException('导出临时文件不存在', tempPath);
+    }
+    final finalFile = File(finalPath);
+    if (await finalFile.exists()) {
+      await finalFile.delete();
+    }
+    await tempFile.rename(finalPath);
+  }
+
   /// 构建标准排版的 UTF-8 纯文本 TXT 文件（流式写入，避免整本字符串常驻内存）
   static Future<int> _buildTxtFile(
     EpubDownloadTask task,
     Directory taskDir,
-    String outputPath,
-  ) async {
+    String outputPath, {
+    bool Function()? shouldAbort,
+  }) async {
     final chaptersDir = Directory('${taskDir.path}/chapters');
     final outFile = File(outputPath);
     await outFile.parent.create(recursive: true);
     final tempFile = File(
         '${outFile.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
     IOSink? sink;
+    var aborted = false;
     try {
       sink = tempFile.openWrite(encoding: utf8);
 
@@ -1494,6 +1524,10 @@ class EpubDownloadService {
       // 2. 遍历各卷各章节
       int? currentVolId;
       for (final ch in task.chapters) {
+        if (shouldAbort?.call() == true) {
+          aborted = true;
+          break;
+        }
         if (!task.completedChapterIds.contains(ch.chapterId)) {
           continue;
         }
@@ -1538,6 +1572,11 @@ class EpubDownloadService {
         sink.writeln();
       }
 
+      if (aborted || shouldAbort?.call() == true) {
+        await sink.close();
+        sink = null;
+        return 0;
+      }
       await sink.flush();
       await sink.close();
       sink = null;

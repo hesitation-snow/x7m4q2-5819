@@ -11,6 +11,7 @@ import '../api/medal_catalog.dart';
 import '../api/models.dart';
 import '../api/store.dart';
 import '../services/avatar_cache.dart';
+import '../services/dynamic_like_state.dart';
 import '../widgets/filtered_list_continuation.dart';
 import '../services/emoji_catalog.dart';
 import '../widgets/common.dart';
@@ -81,6 +82,7 @@ class _UserProfilePageState extends State<UserProfilePage>
     LKClient.followChanged.addListener(_onFollowChanged);
     LKClient.sessionRev.addListener(_onSessionChanged);
     LKClient.dynamicDeleted.addListener(_onDynamicDeleted);
+    LKClient.dynamicLikeChanged.addListener(_onDynamicLikeChanged);
     LKClient.dynamicCommentCountChanged
         .addListener(_onDynamicCommentCountChanged);
     LKStore.braveBookRevision.addListener(_onHideBraveRev);
@@ -94,6 +96,7 @@ class _UserProfilePageState extends State<UserProfilePage>
     LKClient.followChanged.removeListener(_onFollowChanged);
     LKClient.sessionRev.removeListener(_onSessionChanged);
     LKClient.dynamicDeleted.removeListener(_onDynamicDeleted);
+    LKClient.dynamicLikeChanged.removeListener(_onDynamicLikeChanged);
     LKClient.dynamicCommentCountChanged
         .removeListener(_onDynamicCommentCountChanged);
     LKStore.braveBookRevision.removeListener(_onHideBraveRev);
@@ -399,20 +402,17 @@ class _UserProfilePageState extends State<UserProfilePage>
   Future<void> _toggleFollow() async {
     if (_followBusy) return;
     if (!LKClient.shared.session.isLoggedIn) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: const Text('请先登录'),
-            action: SnackBarAction(
-              label: '去登录',
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const LoginPage()),
-              ),
-            ),
+      showLkSnackBar(
+        context,
+        '请先登录',
+        action: SnackBarAction(
+          label: '去登录',
+          onPressed: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const LoginPage()),
           ),
-        );
+        ),
+      );
       return;
     }
     final profile = _home?.profile;
@@ -449,20 +449,17 @@ class _UserProfilePageState extends State<UserProfilePage>
 
   void _openDm(LKPublicUserProfile profile) {
     if (!LKClient.shared.session.isLoggedIn) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: const Text('请先登录'),
-            action: SnackBarAction(
-              label: '去登录',
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const LoginPage()),
-              ),
-            ),
+      showLkSnackBar(
+        context,
+        '请先登录',
+        action: SnackBarAction(
+          label: '去登录',
+          onPressed: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const LoginPage()),
           ),
-        );
+        ),
+      );
       return;
     }
     final targetUid = profile.uid > 0 ? profile.uid : widget.uid;
@@ -989,20 +986,69 @@ class _UserProfilePageState extends State<UserProfilePage>
                   ),
                 const SizedBox(height: 6),
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Text('赞 ${likeCount.clamp(0, 1 << 30)} · 评论 ${item.commentCount}',
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant)),
-                    const Spacer(),
-                    Text(_shortTime(item.time),
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant)),
+                    Expanded(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          if (item.dynamicId > 0 &&
+                              LKClient.shared.session.isLoggedIn)
+                            Tooltip(
+                              message: liked ? '取消点赞' : '点赞',
+                              child: Semantics(
+                                button: true,
+                                label: liked ? '取消点赞' : '点赞',
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(12),
+                                  onTap: () => unawaited(
+                                      _toggleDynamicLike(item, liked: liked)),
+                                  child: Padding(
+                                    padding:
+                                        const EdgeInsets.fromLTRB(0, 4, 5, 4),
+                                    child: Icon(
+                                      liked
+                                          ? Icons.thumb_up_rounded
+                                          : Icons.thumb_up_outlined,
+                                      size: 15,
+                                      color: liked
+                                          ? Theme.of(context)
+                                              .colorScheme
+                                              .primary
+                                          : Theme.of(context)
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          Flexible(
+                            child: Text(
+                              '赞 ${likeCount.clamp(0, 1 << 30)} · 评论 ${item.commentCount}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      _shortTime(item.time),
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                   ],
                 ),
               ],
@@ -1035,6 +1081,79 @@ class _UserProfilePageState extends State<UserProfilePage>
         commentCount: (item.commentCount + event.delta).clamp(0, 1 << 30),
       );
     });
+  }
+
+  void _onDynamicLikeChanged() {
+    final event = LKClient.dynamicLikeChanged.value;
+    if (event == null ||
+        !mounted ||
+        event.viewerUid != LKClient.shared.session.uid) {
+      return;
+    }
+    final index = _dynamics.indexWhere((e) => e.dynamicId == event.dynamicId);
+    if (index < 0 && !_likeOverrides.containsKey(event.dynamicId)) return;
+    setState(() {
+      _likeOverrides[event.dynamicId] = event.liked;
+      if (index >= 0) {
+        final item = _dynamics[index];
+        final prevLiked = item.liked;
+        final delta =
+            event.liked == prevLiked ? 0 : (event.liked ? 1 : -1);
+        _dynamics[index] = item.copyWith(
+          liked: event.liked,
+          hasLikedState: true,
+          likeCount: (item.likeCount + delta).clamp(0, 1 << 30),
+        );
+      }
+    });
+  }
+
+  Future<void> _toggleDynamicLike(
+    LKDynamicItem d, {
+    required bool liked,
+  }) async {
+    if (d.dynamicId <= 0 || !_likePending.add(d.dynamicId)) return;
+    final rev = LKClient.sessionRev.value;
+    final uid = LKClient.shared.session.uid;
+    final nextLiked = !liked;
+    final delta = nextLiked ? 1 : -1;
+    try {
+      await LKApi.toggleDynamicLike(d.dynamicId, nextLiked);
+      if (!mounted ||
+          rev != LKClient.sessionRev.value ||
+          uid != LKClient.shared.session.uid) {
+        return;
+      }
+      setState(() {
+        _likeOverrides[d.dynamicId] = nextLiked;
+        final idx = _dynamics.indexWhere((e) => e.dynamicId == d.dynamicId);
+        if (idx >= 0) {
+          final current = _dynamics[idx];
+          _dynamics[idx] = current.copyWith(
+            liked: nextLiked,
+            hasLikedState: true,
+            likeCount: (current.likeCount + delta).clamp(0, 1 << 30),
+          );
+        }
+      });
+      try {
+        await DynamicLikeState.save(uid, d.dynamicId, nextLiked);
+      } catch (_) {}
+      LKClient.dynamicLikeChanged.value = (
+        viewerUid: uid,
+        dynamicId: d.dynamicId,
+        liked: nextLiked,
+        rev: (LKClient.dynamicLikeChanged.value?.rev ?? 0) + 1,
+      );
+    } catch (_) {
+      if (mounted && rev == LKClient.sessionRev.value) {
+        showLkError(context, '点赞操作失败，请重试');
+      }
+    } finally {
+      if (rev == LKClient.sessionRev.value) {
+        _likePending.remove(d.dynamicId);
+      }
+    }
   }
 
   bool _canDeleteDynamic(LKDynamicItem d) {
@@ -1120,22 +1239,7 @@ class _UserProfilePageState extends State<UserProfilePage>
               selected: liked,
               onTap: () async {
                 Navigator.pop(sheetCtx);
-                if (!_likePending.add(d.dynamicId)) return;
-                final rev = LKClient.sessionRev.value;
-                try {
-                  await LKApi.toggleDynamicLike(d.dynamicId, !liked);
-                  if (mounted && rev == LKClient.sessionRev.value) {
-                    setState(() => _likeOverrides[d.dynamicId] = !liked);
-                  }
-                } catch (_) {
-                  if (mounted && rev == LKClient.sessionRev.value) {
-                    showLkError(context, '点赞操作失败，请重试');
-                  }
-                } finally {
-                  if (rev == LKClient.sessionRev.value) {
-                    _likePending.remove(d.dynamicId);
-                  }
-                }
+                await _toggleDynamicLike(d, liked: liked);
               },
             ),
             M3OptionTile(
@@ -1212,7 +1316,6 @@ class _UserProfilePageState extends State<UserProfilePage>
         builder: (context, constraints) {
           Widget image(LKDynamicMedia item, {double? width, double? height}) {
             final scheme = Theme.of(context).colorScheme;
-            final isDataSaver = LKStore.dataSaverMode.value;
             return GestureDetector(
               onTap: () => Navigator.push(
                 context,
@@ -1222,51 +1325,57 @@ class _UserProfilePageState extends State<UserProfilePage>
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(9),
-                child: isDataSaver
-                    ? Container(
-                        width: width,
-                        height: height,
-                        color: scheme.surfaceContainerHighest
-                            .withValues(alpha: 0.5),
-                        child: Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.image_outlined,
-                                  size: 28, color: scheme.onSurfaceVariant),
-                              const SizedBox(height: 4),
-                              Text(
-                                '流量节省模式\n点击查看大图',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                    fontSize: 11,
-                                    color: scheme.onSurfaceVariant),
-                              ),
-                            ],
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: LKStore.dataSaverMode,
+                  builder: (context, isDataSaver, _) => isDataSaver
+                      ? Container(
+                          width: width,
+                          height: height,
+                          color: scheme.surfaceContainerHighest
+                              .withValues(alpha: 0.5),
+                          child: Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.image_outlined,
+                                    size: 28, color: scheme.onSurfaceVariant),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '流量节省模式\n点击查看大图',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                      fontSize: 11,
+                                      color: scheme.onSurfaceVariant),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : CachedNetworkImage(
+                          fadeOutDuration: AppMotion.duration(context, 1000),
+                          fadeInDuration: AppMotion.duration(context, 500),
+                          imageUrl: item.url,
+                          width: width,
+                          height: height,
+                          memCacheWidth: width == null
+                              ? null
+                              : imageCacheDimension(context, width),
+                          fit: BoxFit.cover,
+                          placeholder: (_, __) => ColoredBox(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerHighest,
+                            child:
+                                const Center(child: LkLoadingIndicator(size: 20)),
+                          ),
+                          errorWidget: (_, __, ___) => ColoredBox(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerHighest,
+                            child: const Center(
+                                child: Icon(Icons.broken_image_outlined)),
                           ),
                         ),
-                      )
-                    : CachedNetworkImage(
-                  fadeOutDuration: AppMotion.duration(context, 1000),
-                  fadeInDuration: AppMotion.duration(context, 500),
-                  imageUrl: item.url,
-                  width: width,
-                  height: height,
-                  memCacheWidth: width == null
-                      ? null
-                      : imageCacheDimension(context, width),
-                  fit: BoxFit.cover,
-                  placeholder: (_, __) => ColoredBox(
-                    color:
-                        Theme.of(context).colorScheme.surfaceContainerHighest,
-                    child: const Center(child: LkLoadingIndicator(size: 20)),
-                  ),
-                  errorWidget: (_, __, ___) => ColoredBox(
-                    color:
-                        Theme.of(context).colorScheme.surfaceContainerHighest,
-                    child:
-                        const Center(child: Icon(Icons.broken_image_outlined)),
-                  ),
                 ),
               ),
             );

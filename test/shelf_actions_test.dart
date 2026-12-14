@@ -305,4 +305,19 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('查看全部作品 resets both status filter and active search query',
+      (tester) async {
+    await pumpShelf(tester);
+    await tester.tap(find.byTooltip('书架内搜索'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '不存在的书名');
+    await tester.pumpAndSettle();
+    expect(find.text('暂无匹配作品'), findsOneWidget);
+    expect(find.text('A作品'), findsNothing);
+    await tester.tap(find.text('查看全部作品'));
+    await tester.pumpAndSettle();
+    expect(find.text('A作品'), findsOneWidget);
+    expect(find.text('Z作品'), findsOneWidget);
+  });
 }

@@ -70,6 +70,8 @@ class _ShelfPageState extends State<ShelfPage> {
   double get _topBarFlex => _toolbarKey.currentContext?.size?.height ?? 80;
 
   int _lastGridColumnCount = LKStore.gridColumnCount.value;
+  bool _hasListeningDock =
+      ListeningNow.instance.active || ListeningNow.instance.hasErrorBanner;
   int _anchorBookIndex = 0;
   double _anchorFraction = 0.0;
   final ScrollController _gridScrollController = ScrollController();
@@ -87,6 +89,7 @@ class _ShelfPageState extends State<ShelfPage> {
     LKStore.hideBraveBooks.addListener(_onHideBraveRev);
     LKStore.braveBookRevision.addListener(_onHideBraveRev);
     LKStore.gridColumnCount.addListener(_onGridColumnsChanged);
+    ListeningNow.instance.addListener(_onListeningChanged);
     widget.scrollToTopTrigger?.addListener(_scrollToTop);
     _loadListMode();
     unawaited(_restoreSortFilter());
@@ -110,6 +113,14 @@ class _ShelfPageState extends State<ShelfPage> {
     }
   }
 
+  void _onListeningChanged() {
+    final next =
+        ListeningNow.instance.active || ListeningNow.instance.hasErrorBanner;
+    if (next != _hasListeningDock && mounted) {
+      setState(() => _hasListeningDock = next);
+    }
+  }
+
   void _scrollToTop() {
     _topBarFrac.value = 1.0;
     final c = _listMode ? _listScrollController : _gridScrollController;
@@ -126,6 +137,7 @@ class _ShelfPageState extends State<ShelfPage> {
     LKStore.hideBraveBooks.removeListener(_onHideBraveRev);
     LKStore.braveBookRevision.removeListener(_onHideBraveRev);
     LKStore.gridColumnCount.removeListener(_onGridColumnsChanged);
+    ListeningNow.instance.removeListener(_onListeningChanged);
     widget.scrollToTopTrigger?.removeListener(_scrollToTop);
     _gridScrollController.dispose();
     _listScrollController.dispose();
@@ -847,7 +859,15 @@ class _ShelfPageState extends State<ShelfPage> {
                   label: const Text('重试'))
             else if (filtered)
               TextButton(
-                  onPressed: () => setState(() => _filter = _ShelfFilter.all),
+                  onPressed: () {
+                    _shelfSearchController.clear();
+                    setState(() {
+                      _filter = _ShelfFilter.all;
+                      _shelfQuery = '';
+                    });
+                    unawaited(
+                        LKStore.saveShelfSortFilter(_sort.name, _filter.name));
+                  },
                   child: const Text('查看全部作品')),
           ],
         ),
@@ -1177,6 +1197,8 @@ class _ShelfPageState extends State<ShelfPage> {
                                 controller: _listScrollController,
                                 scrollCacheExtent:
                                     const ScrollCacheExtent.viewport(1.0),
+                                keyboardDismissBehavior:
+                                    ScrollViewKeyboardDismissBehavior.onDrag,
                                 physics:
                                     const AlwaysScrollableScrollPhysics(),
                                 padding: EdgeInsets.fromLTRB(
@@ -1184,9 +1206,7 @@ class _ShelfPageState extends State<ShelfPage> {
                                     8,
                                     12,
                                     12 +
-                                        (ListeningNow.instance.active
-                                            ? 76.0
-                                            : 0.0) +
+                                        (_hasListeningDock ? 76.0 : 0.0) +
                                         MediaQuery.of(context).padding.bottom),
                                 itemCount:
                                     visibleItems.length + (_hasMore ? 1 : 0),
@@ -1202,6 +1222,8 @@ class _ShelfPageState extends State<ShelfPage> {
                                 controller: _gridScrollController,
                                 scrollCacheExtent:
                                     const ScrollCacheExtent.viewport(1.0),
+                                keyboardDismissBehavior:
+                                    ScrollViewKeyboardDismissBehavior.onDrag,
                                 physics:
                                     const AlwaysScrollableScrollPhysics(),
                                 padding: EdgeInsets.fromLTRB(
@@ -1209,9 +1231,7 @@ class _ShelfPageState extends State<ShelfPage> {
                                     8,
                                     12,
                                     12 +
-                                        (ListeningNow.instance.active
-                                            ? 76.0
-                                            : 0.0) +
+                                        (_hasListeningDock ? 76.0 : 0.0) +
                                         MediaQuery.of(context).padding.bottom),
                                 gridDelegate:
                                     bookGridDelegate(context, isShelf: true),

@@ -3,6 +3,7 @@ import '../services/app_theme.dart';
 import '../widgets/account_scope.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../api/lk_api.dart';
 import '../api/lk_client.dart';
@@ -56,7 +57,20 @@ class _DMChatPageState extends State<_DMChatPageBody> {
   void initState() {
     super.initState();
     _focus.addListener(_onFocusChanged);
+    unawaited(_loadEmojis());
     _load();
+  }
+
+  Future<void> _loadEmojis() async {
+    if (YomiruEmojiCatalog.urls.isNotEmpty) return;
+    try {
+      await YomiruEmojiCatalog.load();
+      if (mounted && YomiruEmojiCatalog.urls.isNotEmpty) {
+        setState(() {});
+      }
+    } catch (_) {
+      // 表情目录不可用时保留原始文本，不影响私信收发。
+    }
   }
 
   void _onFocusChanged() {
@@ -372,10 +386,23 @@ class _DMChatPageState extends State<_DMChatPageBody> {
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
                                               hasEmoji
-                                                  ? LkEmojiText(
-                                                      text: m.content,
-                                                      emojiUrls: emojiUrls,
-                                                      style: bubbleStyle,
+                                                  ? GestureDetector(
+                                                      onLongPress: () async {
+                                                        await Clipboard.setData(
+                                                            ClipboardData(
+                                                                text:
+                                                                    m.content));
+                                                        if (context.mounted) {
+                                                          showFloatingPrompt(
+                                                              context,
+                                                              '已复制消息');
+                                                        }
+                                                      },
+                                                      child: LkEmojiText(
+                                                        text: m.content,
+                                                        emojiUrls: emojiUrls,
+                                                        style: bubbleStyle,
+                                                      ),
                                                     )
                                                   : SelectableText(
                                                       m.content,

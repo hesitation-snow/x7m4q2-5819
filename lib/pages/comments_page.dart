@@ -15,6 +15,7 @@ import '../api/lk_api.dart';
 import '../api/models.dart';
 import '../api/store.dart';
 import '../services/avatar_cache.dart';
+import '../services/dynamic_like_state.dart';
 import '../services/emoji_catalog.dart';
 import '../widgets/common.dart';
 import '../widgets/content_state_view.dart';
@@ -23,6 +24,7 @@ import '../widgets/emoji_text.dart';
 import '../widgets/m3_controls.dart';
 import '../widgets/m3_menu_sheet.dart';
 import '../widgets/scrollable_status.dart';
+import 'book_detail_page.dart';
 import 'media_viewer_page.dart';
 import 'user_profile_page.dart';
 
@@ -113,6 +115,7 @@ class _CommentsPageState extends State<CommentsPage> {
     super.initState();
     _input.addListener(_syncDraftFlag);
     LKClient.sessionRev.addListener(_onSessionChanged);
+    LKClient.dynamicLikeChanged.addListener(_onDynamicLikeChanged);
     _load();
     _loadEmojis();
     if (_isDynamic) _loadDynamicDetail();
@@ -123,8 +126,31 @@ class _CommentsPageState extends State<CommentsPage> {
     _input.removeListener(_syncDraftFlag);
     _hasDraftNotifier.dispose();
     LKClient.sessionRev.removeListener(_onSessionChanged);
+    LKClient.dynamicLikeChanged.removeListener(_onDynamicLikeChanged);
     _input.dispose();
     super.dispose();
+  }
+
+  void _onDynamicLikeChanged() {
+    final event = LKClient.dynamicLikeChanged.value;
+    final detail = _dynamicDetail;
+    if (!mounted ||
+        !_isDynamic ||
+        event == null ||
+        event.dynamicId != widget.dynamicId ||
+        event.viewerUid != LKClient.shared.session.uid ||
+        detail == null ||
+        detail.liked == event.liked) {
+      return;
+    }
+    final delta = event.liked ? 1 : -1;
+    setState(() {
+      _dynamicDetail = detail.copyWith(
+        liked: event.liked,
+        hasLikedState: true,
+        likeCount: (detail.likeCount + delta).clamp(0, 1 << 30),
+      );
+    });
   }
 
   void _onSessionChanged() {
@@ -381,6 +407,21 @@ class _CommentsPageState extends State<CommentsPage> {
             media: media);
       }
       if (!mounted || !session.isCurrent) return;
+      if (_isDynamic) {
+        if (_dynamicDetail != null) {
+          setState(() {
+            _dynamicDetail = _dynamicDetail!.copyWith(
+              commentCount: _dynamicDetail!.commentCount + 1,
+            );
+          });
+        }
+        LKClient.dynamicCommentCountChanged.value = (
+          viewerUid: LKClient.shared.session.uid,
+          dynamicId: widget.dynamicId,
+          delta: 1,
+          rev: (LKClient.dynamicCommentCountChanged.value?.rev ?? 0) + 1,
+        );
+      }
       if (_input.text == draft) _input.clear();
       _pendingMedia.removeWhere(media.contains);
       _syncDraftFlag();
@@ -590,7 +631,7 @@ class _CommentsPageState extends State<CommentsPage> {
           style:
               TextStyle(fontSize: 11, color: liked ? scheme.error : idleColor)),
       IconButton(
-        tooltip: '点赞',
+        tooltip: liked ? '取消点赞' : '点赞',
         visualDensity: VisualDensity.compact,
         icon: Icon(
           liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
@@ -618,54 +659,57 @@ class _CommentsPageState extends State<CommentsPage> {
     if (visible.isEmpty) return const SizedBox.shrink();
     final galleryUrls = visible.map((item) => item.url).toList(growable: false);
     final scheme = Theme.of(context).colorScheme;
-    final isDataSaver = LKStore.dataSaverMode.value;
     return Padding(
       padding: const EdgeInsets.only(top: 6),
-      child: Wrap(
-        spacing: 6,
-        runSpacing: 6,
-        children: visible
-            .map((item) => GestureDetector(
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => MediaViewerPage(
-                            url: item.url, urls: galleryUrls)),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: isDataSaver
-                        ? Container(
-                            width: 92,
-                            height: 92,
-                            color: scheme.surfaceContainerHighest
-                                .withValues(alpha: 0.5),
-                            child: Icon(Icons.image_outlined,
-                                size: 24, color: scheme.onSurfaceVariant),
-                          )
-                        : CachedNetworkImage(
-                            fadeOutDuration: AppMotion.duration(context, 1000),
-                            fadeInDuration: AppMotion.duration(context, 500),
-                            imageUrl: item.url,
-                            width: 92,
-                            height: 92,
-                            memCacheWidth: imageCacheDimension(context, 92),
-                            fit: BoxFit.cover,
-                            placeholder: (_, __) => ColoredBox(
-                              color: scheme.surfaceContainerHighest,
-                              child: const Center(
-                                  child: LkLoadingIndicator(size: 18)),
+      child: ValueListenableBuilder<bool>(
+        valueListenable: LKStore.dataSaverMode,
+        builder: (context, isDataSaver, _) => Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: visible
+              .map((item) => GestureDetector(
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => MediaViewerPage(
+                              url: item.url, urls: galleryUrls)),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: isDataSaver
+                          ? Container(
+                              width: 92,
+                              height: 92,
+                              color: scheme.surfaceContainerHighest
+                                  .withValues(alpha: 0.5),
+                              child: Icon(Icons.image_outlined,
+                                  size: 24, color: scheme.onSurfaceVariant),
+                            )
+                          : CachedNetworkImage(
+                              fadeOutDuration:
+                                  AppMotion.duration(context, 1000),
+                              fadeInDuration: AppMotion.duration(context, 500),
+                              imageUrl: item.url,
+                              width: 92,
+                              height: 92,
+                              memCacheWidth: imageCacheDimension(context, 92),
+                              fit: BoxFit.cover,
+                              placeholder: (_, __) => ColoredBox(
+                                color: scheme.surfaceContainerHighest,
+                                child: const Center(
+                                    child: LkLoadingIndicator(size: 18)),
+                              ),
+                              errorWidget: (_, __, ___) => ColoredBox(
+                                color: scheme.surfaceContainerHighest,
+                                child: const Center(
+                                    child: Icon(Icons.broken_image_outlined,
+                                        size: 20)),
+                              ),
                             ),
-                            errorWidget: (_, __, ___) => ColoredBox(
-                              color: scheme.surfaceContainerHighest,
-                              child: const Center(
-                                  child: Icon(Icons.broken_image_outlined,
-                                      size: 20)),
-                            ),
-                          ),
-                  ),
-                ))
-            .toList(),
+                    ),
+                  ))
+              .toList(),
+        ),
       ),
     );
   }
@@ -782,6 +826,48 @@ class _CommentsPageState extends State<CommentsPage> {
               if (item.displayContent.trim().isNotEmpty)
                 _renderContent(item.displayContent),
               _mediaGallery(item.media),
+              if (item.bookId > 0 && item.bookTitle.isNotEmpty)
+                InkWell(
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => BookDetailPage(bookId: item.bookId)),
+                  ),
+                  child: Container(
+                    margin: const EdgeInsets.only(top: 8),
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color:
+                          Theme.of(context).colorScheme.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Row(
+                      children: [
+                        CoverImage(
+                          url: item.bookCover,
+                          bookId: item.bookId,
+                          isBrave: item.bookMarkedBrave ||
+                              LKStore.isBraveBook(item.bookId),
+                          width: 40,
+                          height: 53,
+                          showPeekButton: false,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            item.bookTitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               if (poll != null) _pollCard(poll),
               const SizedBox(height: 8),
               Row(
@@ -839,6 +925,7 @@ class _CommentsPageState extends State<CommentsPage> {
   Future<void> _toggleDynamicLike(LKDynamicItem item) async {
     if (_togglingDynamicLike || item.dynamicId <= 0) return;
     final session = SessionStamp();
+    final uid = LKClient.shared.session.uid;
     final nextLiked = !item.liked;
     final delta = nextLiked ? 1 : -1;
     setState(() => _togglingDynamicLike = true);
@@ -852,6 +939,15 @@ class _CommentsPageState extends State<CommentsPage> {
           likeCount: (item.likeCount + delta).clamp(0, 1 << 30),
         );
       });
+      try {
+        await DynamicLikeState.save(uid, item.dynamicId, nextLiked);
+      } catch (_) {}
+      LKClient.dynamicLikeChanged.value = (
+        viewerUid: uid,
+        dynamicId: item.dynamicId,
+        liked: nextLiked,
+        rev: (LKClient.dynamicLikeChanged.value?.rev ?? 0) + 1,
+      );
     } catch (_) {
       if (mounted && session.isCurrent) {
         showLkError(context, '点赞操作失败，请重试');

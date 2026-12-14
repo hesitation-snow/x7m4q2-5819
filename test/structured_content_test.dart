@@ -837,5 +837,40 @@ void main() {
       expect(unindentedBlocks[0].text.startsWith('没有缩进'), isTrue);
       expect(unindentedBlocks[1].text.startsWith('已有缩进'), isTrue);
     });
+
+    test(
+        'speakableOffsetForTextOffset maps raw ruby/surrogate offsets into speakableText',
+        () {
+      const rubyBlock = StructuredBlock(
+        type: StructuredBlockType.paragraph,
+        text: '汉字(かんじ)と😀世界',
+        runs: [
+          StructuredInlineRun(
+            text: '汉字(かんじ)',
+            rubyText: 'かんじ',
+            rubyBaseText: '汉字',
+          ),
+          StructuredInlineRun(text: 'と😀世界'),
+        ],
+      );
+      expect(rubyBlock.speakableText, '汉字と😀世界');
+      expect(rubyBlock.speakableOffsetForTextOffset(0), 0);
+      expect(rubyBlock.speakableOffsetForTextOffset(2), 2);
+      // An anchor landing inside the ruby suffix '(かんじ)' maps to the end of base.
+      expect(rubyBlock.speakableOffsetForTextOffset(4), 2);
+      // An anchor after the ruby run maps to the exact character after 'と'.
+      final rawAfterTo = rubyBlock.text.indexOf('😀');
+      final speakEmoji = rubyBlock.speakableText.indexOf('😀');
+      expect(rubyBlock.speakableOffsetForTextOffset(rawAfterTo), speakEmoji);
+      // Mid-surrogate offset moves back to the start of the emoji pair.
+      expect(
+        rubyBlock.speakableOffsetForTextOffset(rawAfterTo + 1),
+        speakEmoji,
+      );
+      // Trailing offset past the emoji stays aligned with '世界'.
+      final rawWorld = rubyBlock.text.indexOf('世界');
+      final speakWorld = rubyBlock.speakableText.indexOf('世界');
+      expect(rubyBlock.speakableOffsetForTextOffset(rawWorld), speakWorld);
+    });
   });
 }

@@ -280,8 +280,8 @@ class _AccountAccessPageState extends State<AccountAccessPage> {
                           suffixIcon: IconButton(
                             tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
                             icon: Icon(_obscurePassword
-                                ? Icons.visibility_off_outlined
-                                : Icons.visibility_outlined),
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined),
                             onPressed: () => setState(
                                 () => _obscurePassword = !_obscurePassword),
                           ),
@@ -316,8 +316,8 @@ class _AccountAccessPageState extends State<AccountAccessPage> {
                           suffixIcon: IconButton(
                             tooltip: _obscureConfirm ? '显示确认密码' : '隐藏确认密码',
                             icon: Icon(_obscureConfirm
-                                ? Icons.visibility_off_outlined
-                                : Icons.visibility_outlined),
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined),
                             onPressed: () => setState(
                                 () => _obscureConfirm = !_obscureConfirm),
                           ),

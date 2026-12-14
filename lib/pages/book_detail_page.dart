@@ -1049,7 +1049,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (_) => SearchPage(initialTag: book.authorName.trim()),
+                builder: (_) => SearchPage(initialQuery: book.authorName.trim()),
               ),
             ),
             child: Text(

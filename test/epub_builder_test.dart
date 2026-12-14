@@ -381,6 +381,12 @@ void main() {
       // 验证 dc:creator 保持原作者
       expect(opf.contains('<dc:creator>伏濑</dc:creator>'), isTrue);
     });
+
+    test('xmlEscape strips illegal XML 1.0 control chars while keeping whitespace',
+        () {
+      const dirty = 'A\x00B\x07C\x0BD\x1FE\x7FF\tG\nH\rI&<>';
+      expect(xmlEscape(dirty), 'ABCDEF\tG\nH\rI&amp;&lt;&gt;');
+    });
   });
 }
 

@@ -1693,20 +1693,30 @@ class ReaderPrefs {
   /// 章节阅读位置(0~1 进度),用于重新打开时自动跳转到上次阅读处
   static const String _posLruKey = 'r_pos_lru_v1';
   static const int _maxStoredPositions = 500;
+  static Future<void> _posLruTail = Future<void>.value();
+  static Zone? _posLruZone;
 
   static Future<void> _recordPositionAccess(
-      SharedPreferences prefs, int chapterId) async {
-    if (chapterId <= 0) return;
-    final idStr = chapterId.toString();
-    final lru = List<String>.from(prefs.getStringList(_posLruKey) ?? const []);
-    lru.remove(idStr);
-    lru.add(idStr);
-    while (lru.length > _maxStoredPositions) {
-      final oldest = lru.removeAt(0);
-      await prefs.remove('r_pos_$oldest');
-      await prefs.remove('r_pos_v2_$oldest');
-    }
-    await prefs.setStringList(_posLruKey, lru);
+      SharedPreferences prefs, int chapterId) {
+    if (chapterId <= 0) return Future<void>.value();
+    final currentZone = Zone.current;
+    final previous =
+        identical(_posLruZone, currentZone) ? _posLruTail : Future<void>.value();
+    _posLruZone = currentZone;
+    final next = previous.catchError((Object _) {}).then((_) async {
+      final idStr = chapterId.toString();
+      final lru = List<String>.from(prefs.getStringList(_posLruKey) ?? const []);
+      lru.remove(idStr);
+      lru.add(idStr);
+      while (lru.length > _maxStoredPositions) {
+        final oldest = lru.removeAt(0);
+        await prefs.remove('r_pos_$oldest');
+        await prefs.remove('r_pos_v2_$oldest');
+      }
+      await prefs.setStringList(_posLruKey, lru);
+    });
+    _posLruTail = next;
+    return next;
   }
 
   static Future<double> readPosFrac(int chapterId) async =>
@@ -1735,13 +1745,41 @@ class ReaderPrefs {
         'r_pos_v2_$chapterId', jsonEncode(position.toJson()));
     await _recordPositionAccess(prefs, chapterId);
   }
+
+  /// 合并保存章节百分比与正文锚点，避免触发两次并发 LRU 写入。
+  static Future<void> saveReadingProgress(
+      int chapterId, double frac, ReadingPosition position) async {
+    final prefs = await _p();
+    await prefs.setDouble('r_pos_$chapterId', frac.clamp(0.0, 1.0));
+    await prefs.setString(
+        'r_pos_v2_$chapterId', jsonEncode(position.toJson()));
+    await _recordPositionAccess(prefs, chapterId);
+  }
 }
 
 /// 离线或退出时未能上报的云端阅读进度队列，按账号隔离与限量持久化，并在联网恢复后补发。
 class PendingHistorySyncStore {
   static const int maxEntries = 50;
+  static Future<void> _storageTail = Future<void>.value();
+  static Zone? _storageZone;
 
   static String _key(int uid) => 'pending_history_sync_v1_$uid';
+
+  static Future<T> _synchronized<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    final currentZone = Zone.current;
+    final previous =
+        identical(_storageZone, currentZone) ? _storageTail : Future<void>.value();
+    _storageZone = currentZone;
+    _storageTail = previous.catchError((Object _) {}).then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
 
   static Future<void> enqueue({
     required int uid,
@@ -1751,20 +1789,23 @@ class PendingHistorySyncStore {
     required int progress,
   }) async {
     if (uid <= 0 || bookId <= 0 || chapterId <= 0) return;
-    final prefs = await SharedPreferences.getInstance();
-    final items = _decodeList(prefs.getString(_key(uid)));
-    items.removeWhere((item) => item['book_id'] == bookId);
-    items.add({
-      'book_id': bookId,
-      'volume_id': volumeId,
-      'chapter_id': chapterId,
-      'progress': progress.clamp(0, 100),
-      'updated_at': DateTime.now().millisecondsSinceEpoch,
+    await _synchronized(() async {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _key(uid);
+      final items = _decodeList(prefs.getString(key));
+      items.removeWhere((item) => item['book_id'] == bookId);
+      items.add({
+        'book_id': bookId,
+        'volume_id': volumeId,
+        'chapter_id': chapterId,
+        'progress': progress.clamp(0, 100),
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      });
+      while (items.length > maxEntries) {
+        items.removeAt(0);
+      }
+      await prefs.setString(key, jsonEncode(items));
     });
-    while (items.length > maxEntries) {
-      items.removeAt(0);
-    }
-    await prefs.setString(_key(uid), jsonEncode(items));
   }
 
   static Future<void> flush(
@@ -1774,28 +1815,56 @@ class PendingHistorySyncStore {
         submit,
   ) async {
     if (uid <= 0) return;
-    final prefs = await SharedPreferences.getInstance();
     final key = _key(uid);
-    final items = _decodeList(prefs.getString(key));
+    final items = await _synchronized(() async {
+      final prefs = await SharedPreferences.getInstance();
+      return _decodeList(prefs.getString(key));
+    });
     if (items.isEmpty) return;
-    final remaining = <Map<String, int>>[];
+
+    final succeededAtByBookId = <int, int>{};
+    final failedByBookId = <int, Map<String, int>>{};
     for (final item in items) {
       final bookId = item['book_id'] ?? 0;
       final volumeId = item['volume_id'] ?? 0;
       final chapterId = item['chapter_id'] ?? 0;
       final progress = item['progress'] ?? 0;
+      final updatedAt = item['updated_at'] ?? 0;
       if (bookId <= 0 || chapterId <= 0) continue;
       try {
         await submit(bookId, volumeId, chapterId, progress);
+        succeededAtByBookId[bookId] = updatedAt;
       } catch (_) {
-        remaining.add(item);
+        failedByBookId[bookId] = item;
       }
     }
-    if (remaining.isEmpty) {
-      await prefs.remove(key);
-    } else {
-      await prefs.setString(key, jsonEncode(remaining));
-    }
+
+    await _synchronized(() async {
+      final prefs = await SharedPreferences.getInstance();
+      final latest = _decodeList(prefs.getString(key));
+      final merged = <Map<String, int>>[];
+      for (final entry in latest) {
+        final bookId = entry['book_id'] ?? 0;
+        final updatedAt = entry['updated_at'] ?? 0;
+        if (succeededAtByBookId.containsKey(bookId)) {
+          if (updatedAt > succeededAtByBookId[bookId]!) {
+            merged.add(entry);
+          }
+          continue;
+        }
+        final failed = failedByBookId.remove(bookId);
+        if (failed != null && (failed['updated_at'] ?? 0) > updatedAt) {
+          merged.add(failed);
+        } else {
+          merged.add(entry);
+        }
+      }
+      if (merged.isEmpty) {
+        await prefs.remove(key);
+      } else {
+        await prefs.setString(key, jsonEncode(merged));
+      }
+    });
   }
 
   static List<Map<String, int>> _decodeList(String? raw) {
@@ -1810,12 +1879,14 @@ class PendingHistorySyncStore {
         final volumeId = (entry['volume_id'] as num?)?.toInt() ?? 0;
         final chapterId = (entry['chapter_id'] as num?)?.toInt() ?? 0;
         final progress = (entry['progress'] as num?)?.toInt() ?? 0;
+        final updatedAt = (entry['updated_at'] as num?)?.toInt() ?? 0;
         if (bookId > 0 && chapterId > 0) {
           out.add({
             'book_id': bookId,
             'volume_id': volumeId,
             'chapter_id': chapterId,
             'progress': progress,
+            'updated_at': updatedAt,
           });
         }
       }

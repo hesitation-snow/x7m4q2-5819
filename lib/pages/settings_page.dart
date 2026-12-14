@@ -301,6 +301,15 @@ class _SettingsPageState extends State<SettingsPage> {
                         YomiruUpdateService.repositoryUrl,
                       );
                     },
+                    onLongPress: () async {
+                      await Clipboard.setData(
+                        const ClipboardData(
+                            text: YomiruUpdateService.repositoryUrl),
+                      );
+                      if (mounted) {
+                        showFloatingPrompt(context, '已复制 GitHub 链接');
+                      }
+                    },
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Row(
@@ -421,12 +430,6 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final mode = LKStore.themeMode.value;
-    final modeLabel = switch (mode) {
-      ThemeMode.light => '浅色',
-      ThemeMode.dark => '深色',
-      ThemeMode.system => '跟随系统',
-    };
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
       body: ListView(
@@ -439,12 +442,22 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           _sectionTitle(context, '显示'),
           _settingsGroup(context, [
-            ListTile(
-              leading: _settingsIcon(context, Icons.dark_mode_outlined),
-              title: const Text('主题模式'),
-              subtitle: Text('当前：$modeLabel'),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => _darkMode(context),
+            ValueListenableBuilder<ThemeMode>(
+              valueListenable: LKStore.themeMode,
+              builder: (context, mode, _) {
+                final modeLabel = switch (mode) {
+                  ThemeMode.light => '浅色',
+                  ThemeMode.dark => '深色',
+                  ThemeMode.system => '跟随系统',
+                };
+                return ListTile(
+                  leading: _settingsIcon(context, Icons.dark_mode_outlined),
+                  title: const Text('主题模式'),
+                  subtitle: Text('当前：$modeLabel'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => _darkMode(context),
+                );
+              },
             ),
             ValueListenableBuilder<ThemeMode>(
               valueListenable: LKStore.themeMode,

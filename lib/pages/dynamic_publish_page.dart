@@ -17,6 +17,7 @@ import '../widgets/common.dart';
 import '../widgets/account_scope.dart';
 import '../widgets/emoji_panel.dart';
 import '../widgets/topic_picker_sheet.dart';
+import 'media_viewer_page.dart';
 
 class DynamicPublishPage extends StatefulWidget {
   final LKTopicTag? initialTopic;
@@ -629,6 +630,10 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
   Widget _buildMediaGrid(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     if (_media.isEmpty) return const SizedBox.shrink();
+    final galleryUrls = _media
+        .map((item) => item.url)
+        .where((url) => url.isNotEmpty)
+        .toList(growable: false);
     return Padding(
       padding: const EdgeInsets.only(top: 16),
       child: Wrap(
@@ -637,42 +642,75 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
         children: [
           ..._media.asMap().entries.map((entry) => Stack(
                 children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: scheme.outlineVariant.withValues(alpha: 0.25),
+                  GestureDetector(
+                    onTap: entry.value.url.isEmpty
+                        ? null
+                        : () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => MediaViewerPage(
+                                  url: entry.value.url,
+                                  urls: galleryUrls,
+                                ),
+                              ),
+                            ),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: scheme.outlineVariant.withValues(alpha: 0.25),
+                        ),
                       ),
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(15),
-                      child: CachedNetworkImage(
-                        fadeOutDuration: AppMotion.duration(context, 1000),
-                        fadeInDuration: AppMotion.duration(context, 500),
-                        imageUrl: entry.value.url,
-                        width: 96,
-                        height: 96,
-                        memCacheWidth: imageCacheDimension(context, 96),
-                        fit: BoxFit.cover,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(15),
+                        child: CachedNetworkImage(
+                          fadeOutDuration: AppMotion.duration(context, 1000),
+                          fadeInDuration: AppMotion.duration(context, 500),
+                          imageUrl: entry.value.url,
+                          width: 96,
+                          height: 96,
+                          memCacheWidth: imageCacheDimension(context, 96),
+                          fit: BoxFit.cover,
+                          placeholder: (_, __) => ColoredBox(
+                            color: scheme.surfaceContainerHighest,
+                            child: const Center(
+                                child: LkLoadingIndicator(size: 18)),
+                          ),
+                          errorWidget: (_, __, ___) => ColoredBox(
+                            color: scheme.surfaceContainerHighest,
+                            child: const Center(
+                                child: Icon(Icons.broken_image_outlined,
+                                    size: 22)),
+                          ),
+                        ),
                       ),
                     ),
                   ),
                   Positioned(
                     right: 5,
                     top: 5,
-                    child: Material(
-                      color: Colors.black.withValues(alpha: 0.62),
-                      shape: const CircleBorder(),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () =>
-                            setState(() => _media.removeAt(entry.key)),
-                        child: const Padding(
-                          padding: EdgeInsets.all(4),
-                          child: Icon(
-                            Icons.close_rounded,
-                            size: 15,
-                            color: Colors.white,
+                    child: Tooltip(
+                      message: '移除图片',
+                      child: Semantics(
+                        button: true,
+                        label: '移除图片',
+                        child: Material(
+                          color: Colors.black.withValues(alpha: 0.62),
+                          shape: const CircleBorder(),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () {
+                              setState(() => _media.removeAt(entry.key));
+                              _syncDraftNotifiers();
+                            },
+                            child: const Padding(
+                              padding: EdgeInsets.all(4),
+                              child: Icon(
+                                Icons.close_rounded,
+                                size: 15,
+                                color: Colors.white,
+                              ),
+                            ),
                           ),
                         ),
                       ),

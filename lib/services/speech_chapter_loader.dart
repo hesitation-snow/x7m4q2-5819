@@ -145,8 +145,10 @@ class SpeechChapterLoader {
           page.items.indexWhere((item) => item.chapterId == chapterId);
       if (chapterIndex < 0) {
         // 回退顺扫当前卷，应对服务端 chapterNo 缺失或不连续的情况。
+        const maxFallbackScanPages = 100;
+        final seenIds = <int>{};
         var scanPage = 1;
-        while (true) {
+        while (scanPage <= maxFallbackScanPages) {
           final candidate = scanPage == sourcePage
               ? page
               : await loadPage(bookId, volume.volumeId, scanPage);
@@ -159,7 +161,13 @@ class SpeechChapterLoader {
             chapterIndex = idx;
             break;
           }
-          if (!candidate.hasMore || candidate.items.isEmpty) break;
+          var addedNew = false;
+          for (final item in candidate.items) {
+            if (seenIds.add(item.chapterId)) addedNew = true;
+          }
+          if (!candidate.hasMore || candidate.items.isEmpty || !addedNew) {
+            break;
+          }
           scanPage++;
         }
       }

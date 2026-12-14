@@ -92,20 +92,27 @@ Future<bool> confirmLkDelete(
   final result = await showDialog<bool>(
     animationStyle: AppMotion.style(context),
     context: context,
-    builder: (dialogCtx) => AlertDialog(
-      title: Text(title),
-      content: Text(content),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dialogCtx, false),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(dialogCtx, true),
-          child: const Text('确定'),
-        ),
-      ],
-    ),
+    builder: (dialogCtx) {
+      final scheme = Theme.of(dialogCtx).colorScheme;
+      return AlertDialog(
+        title: Text(title),
+        content: Text(content),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: scheme.error,
+              foregroundColor: scheme.onError,
+            ),
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: const Text('确定'),
+          ),
+        ],
+      );
+    },
   );
   return result ?? false;
 }

@@ -4373,7 +4373,13 @@ class _WelfareCoinRecordsPageState extends State<_WelfareCoinRecordsPageBody> {
         _error = null;
       });
     } catch (e) {
-      if (mounted && _session.isCurrent) setState(() => _error = e.toString());
+      if (mounted && _session.isCurrent) {
+        if (!append && _records.isNotEmpty) {
+          showLkError(context, e);
+        } else {
+          setState(() => _error = e.toString());
+        }
+      }
     } finally {
       if (mounted && _session.isCurrent) setState(() => _loading = false);
     }

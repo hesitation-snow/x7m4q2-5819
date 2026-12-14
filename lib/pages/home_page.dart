@@ -756,6 +756,8 @@ class _FeedTabState extends State<FeedTab>
   int _recommendSerial = 0;
 
   int _lastGridColumnCount = LKStore.gridColumnCount.value;
+  bool _hasListeningDock =
+      ListeningNow.instance.active || ListeningNow.instance.hasErrorBanner;
   int _anchorBookIndex = 0;
   double _anchorFraction = 0.0;
   final ScrollController _gridScrollController = ScrollController();
@@ -777,6 +779,7 @@ class _FeedTabState extends State<FeedTab>
     LKStore.hideBraveBooks.addListener(_onHideBraveRev);
     LKStore.braveBookRevision.addListener(_onHideBraveRev);
     LKStore.gridColumnCount.addListener(_onGridColumnsChanged);
+    ListeningNow.instance.addListener(_onListeningChanged);
     widget.scrollToTopTrigger?.addListener(_scrollToTop);
     _hydrateFeedMemory(_feedCacheKey());
     if (_showRecommend) {
@@ -805,10 +808,19 @@ class _FeedTabState extends State<FeedTab>
     LKStore.hideBraveBooks.removeListener(_onHideBraveRev);
     LKStore.braveBookRevision.removeListener(_onHideBraveRev);
     LKStore.gridColumnCount.removeListener(_onGridColumnsChanged);
+    ListeningNow.instance.removeListener(_onListeningChanged);
     widget.scrollToTopTrigger?.removeListener(_scrollToTop);
     _gridScrollController.dispose();
     _listScrollController.dispose();
     super.dispose();
+  }
+
+  void _onListeningChanged() {
+    final next =
+        ListeningNow.instance.active || ListeningNow.instance.hasErrorBanner;
+    if (next != _hasListeningDock && mounted) {
+      setState(() => _hasListeningDock = next);
+    }
   }
 
   void _onHideBraveRev() {
@@ -1340,7 +1352,7 @@ class _FeedTabState extends State<FeedTab>
       );
     }
 
-    final extraBottom = ListeningNow.instance.active ? 76.0 : 0.0;
+    final extraBottom = _hasListeningDock ? 76.0 : 0.0;
     Widget buildFeedScrollView() {
       if (_listMode) {
         return CustomScrollView(
@@ -2345,6 +2357,8 @@ class _MyTabState extends State<MyTab> {
   String? _profileError;
   int _profileRequest = 0;
   LKMessageSummary _messageSummary = const LKMessageSummary();
+  bool _hasListeningDock =
+      ListeningNow.instance.active || ListeningNow.instance.hasErrorBanner;
 
   @override
   void initState() {
@@ -2353,8 +2367,17 @@ class _MyTabState extends State<MyTab> {
     LKClient.sessionRev.addListener(_onRev);
     LKClient.profileRefreshRev.addListener(_onRev);
     LKClient.followChanged.addListener(_onFollowChanged);
+    ListeningNow.instance.addListener(_onListeningChanged);
     widget.scrollToTopTrigger?.addListener(_scrollToTop);
     _reloadProfile();
+  }
+
+  void _onListeningChanged() {
+    final next =
+        ListeningNow.instance.active || ListeningNow.instance.hasErrorBanner;
+    if (next != _hasListeningDock && mounted) {
+      setState(() => _hasListeningDock = next);
+    }
   }
 
   void _scrollToTop() {
@@ -2376,6 +2399,7 @@ class _MyTabState extends State<MyTab> {
     LKClient.sessionRev.removeListener(_onRev);
     LKClient.profileRefreshRev.removeListener(_onRev);
     LKClient.followChanged.removeListener(_onFollowChanged);
+    ListeningNow.instance.removeListener(_onListeningChanged);
     widget.scrollToTopTrigger?.removeListener(_scrollToTop);
     _scroll.dispose();
     super.dispose();
@@ -2593,7 +2617,7 @@ class _MyTabState extends State<MyTab> {
             16,
             16,
             16 +
-                (ListeningNow.instance.active ? 76.0 : 0.0) +
+                (_hasListeningDock ? 76.0 : 0.0) +
                 MediaQuery.paddingOf(context).bottom),
         children: [
           // 用户主页资料卡:用户信息、统计入口和勋章统一放在同一张卡片内。

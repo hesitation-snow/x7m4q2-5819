@@ -18,6 +18,7 @@ import '../api/store.dart';
 import '../services/avatar_cache.dart';
 import '../services/emoji_catalog.dart';
 import '../services/dynamic_like_state.dart';
+import '../services/listening_now.dart';
 import '../widgets/common.dart';
 import '../widgets/content_state_view.dart';
 import '../widgets/emoji_text.dart';
@@ -103,6 +104,8 @@ class _DynamicPageState extends State<DynamicPage> {
   final ScrollController _scrollController = ScrollController();
   List<LKDynamicItem> _visibleItems = const [];
   int _layoutVersion = 0;
+  bool _hasListeningDock =
+      ListeningNow.instance.active || ListeningNow.instance.hasErrorBanner;
   // Reserve the real chip touch target and scaled title height in the
   // collapsing header, rather than clipping the controls at the old 100px.
   double get _topBarFlex =>
@@ -171,7 +174,9 @@ class _DynamicPageState extends State<DynamicPage> {
     super.initState();
     LKClient.sessionRev.addListener(_onSessionChanged);
     LKClient.dynamicDeleted.addListener(_onDynamicDeleted);
+    LKClient.dynamicLikeChanged.addListener(_onDynamicLikeChanged);
     LKClient.dynamicCommentCountChanged.addListener(_onDynamicCommentCountChanged);
+    ListeningNow.instance.addListener(_onListeningChanged);
     LKStore.dynamicFeedMode.addListener(_onFeedSourceChanged);
     LKStore.hideBraveBooks.addListener(_onBraveFilterChanged);
     LKStore.braveBookRevision.addListener(_onBraveFilterChanged);
@@ -203,8 +208,10 @@ class _DynamicPageState extends State<DynamicPage> {
   void dispose() {
     LKClient.sessionRev.removeListener(_onSessionChanged);
     LKClient.dynamicDeleted.removeListener(_onDynamicDeleted);
+    LKClient.dynamicLikeChanged.removeListener(_onDynamicLikeChanged);
     LKClient.dynamicCommentCountChanged
         .removeListener(_onDynamicCommentCountChanged);
+    ListeningNow.instance.removeListener(_onListeningChanged);
     LKStore.dynamicFeedMode.removeListener(_onFeedSourceChanged);
     LKStore.hideBraveBooks.removeListener(_onBraveFilterChanged);
     LKStore.braveBookRevision.removeListener(_onBraveFilterChanged);
@@ -212,6 +219,14 @@ class _DynamicPageState extends State<DynamicPage> {
     _scrollController.dispose();
     _topBarFrac.dispose();
     super.dispose();
+  }
+
+  void _onListeningChanged() {
+    final next =
+        ListeningNow.instance.active || ListeningNow.instance.hasErrorBanner;
+    if (next != _hasListeningDock && mounted) {
+      setState(() => _hasListeningDock = next);
+    }
   }
 
   void _onFeedSourceChanged() {
@@ -842,49 +857,52 @@ class _DynamicPageState extends State<DynamicPage> {
       {double? width, double? height}) {
     if (media.url.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
-    final isDataSaver = LKStore.dataSaverMode.value;
     final image = ClipRRect(
       borderRadius: BorderRadius.circular(9),
-      child: isDataSaver
-          ? Container(
-              width: width,
-              height: height,
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.image_outlined,
-                        size: 28, color: scheme.onSurfaceVariant),
-                    const SizedBox(height: 4),
-                    Text(
-                      '流量节省模式\n点击查看大图',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          fontSize: 11, color: scheme.onSurfaceVariant),
-                    ),
-                  ],
+      child: ValueListenableBuilder<bool>(
+        valueListenable: LKStore.dataSaverMode,
+        builder: (context, isDataSaver, _) => isDataSaver
+            ? Container(
+                width: width,
+                height: height,
+                color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.image_outlined,
+                          size: 28, color: scheme.onSurfaceVariant),
+                      const SizedBox(height: 4),
+                      Text(
+                        '流量节省模式\n点击查看大图',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 11, color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            : CachedNetworkImage(
+                fadeOutDuration: AppMotion.duration(context, 1000),
+                fadeInDuration: AppMotion.duration(context, 500),
+                imageUrl: media.url,
+                width: width,
+                height: height,
+                memCacheWidth:
+                    width == null ? null : imageCacheDimension(context, width),
+                fit: BoxFit.cover,
+                placeholder: (_, __) => ColoredBox(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  child: const Center(child: LkLoadingIndicator(size: 22)),
+                ),
+                errorWidget: (_, __, ___) => ColoredBox(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  child:
+                      const Center(child: Icon(Icons.broken_image_outlined)),
                 ),
               ),
-            )
-          : CachedNetworkImage(
-              fadeOutDuration: AppMotion.duration(context, 1000),
-              fadeInDuration: AppMotion.duration(context, 500),
-              imageUrl: media.url,
-              width: width,
-              height: height,
-              memCacheWidth:
-                  width == null ? null : imageCacheDimension(context, width),
-              fit: BoxFit.cover,
-              placeholder: (_, __) => ColoredBox(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                child: const Center(child: LkLoadingIndicator(size: 22)),
-              ),
-              errorWidget: (_, __, ___) => ColoredBox(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                child: const Center(child: Icon(Icons.broken_image_outlined)),
-              ),
-            ),
+      ),
     );
     return GestureDetector(
       onTap: () => Navigator.push(
@@ -1480,7 +1498,11 @@ class _DynamicPageState extends State<DynamicPage> {
                             SliverToBoxAdapter(child: _paginationFooter()),
                           SliverToBoxAdapter(
                             child: SizedBox(
-                              height: 12 + MediaQuery.paddingOf(context).bottom,
+                              height: 12 +
+                                  (widget.embedded && _hasListeningDock
+                                      ? 76.0
+                                      : 0.0) +
+                                  MediaQuery.paddingOf(context).bottom,
                             ),
                           ),
                         ],
@@ -1574,6 +1596,37 @@ class _DynamicPageState extends State<DynamicPage> {
     final event = LKClient.dynamicDeleted.value;
     if (event == null || !mounted) return;
     _removeDynamicLocally(event.dynamicId, deleteRev: event.rev);
+  }
+
+  void _onDynamicLikeChanged() {
+    final event = LKClient.dynamicLikeChanged.value;
+    if (event == null ||
+        !mounted ||
+        event.viewerUid != LKClient.shared.session.uid) {
+      return;
+    }
+    final index = _items.indexWhere((e) => e.dynamicId == event.dynamicId);
+    final currentLiked = _likeActions[event.dynamicId] ??
+        (index >= 0
+            ? DynamicLikeState.resolve(
+                _items[index],
+                _likeFallback,
+                authenticated:
+                    LKClient.shared.session.isLoggedIn && !_showingCachedFeed,
+              )
+            : _likeFallback[event.dynamicId] ?? false);
+    if (currentLiked == event.liked && _likeActions[event.dynamicId] == event.liked) {
+      return;
+    }
+    setState(() {
+      _likeFallback[event.dynamicId] = event.liked;
+      _likeActions[event.dynamicId] = event.liked;
+      _applyLocalDynamicLike(
+        event.dynamicId,
+        event.liked,
+        previousLiked: currentLiked,
+      );
+    });
   }
 
   void _onDynamicCommentCountChanged() {
@@ -1728,6 +1781,12 @@ class _DynamicPageState extends State<DynamicPage> {
       } catch (_) {
         // The server action succeeded; retain the in-memory state.
       }
+      LKClient.dynamicLikeChanged.value = (
+        viewerUid: uid,
+        dynamicId: d.dynamicId,
+        liked: !liked,
+        rev: (LKClient.dynamicLikeChanged.value?.rev ?? 0) + 1,
+      );
     } catch (_) {
       if (mounted && revision == LKClient.sessionRev.value) {
         showLkError(context, '点赞操作失败，请重试');

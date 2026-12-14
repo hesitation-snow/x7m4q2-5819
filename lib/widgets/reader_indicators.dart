@@ -186,7 +186,6 @@ class _IndicatorEditOverlayState extends State<IndicatorEditOverlay> {
     final media = MediaQuery.of(context);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
 
     final safe = EdgeInsets.fromLTRB(
       math.max(media.padding.left, media.viewPadding.left),
@@ -207,8 +206,7 @@ class _IndicatorEditOverlayState extends State<IndicatorEditOverlay> {
             behavior: HitTestBehavior.opaque,
             onTap: () {},
             child: Container(
-              color: (isDark ? Colors.black : Colors.black)
-                  .withValues(alpha: 0.15),
+              color: Colors.black.withValues(alpha: 0.15),
             ),
           ),
 

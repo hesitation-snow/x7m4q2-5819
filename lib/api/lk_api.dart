@@ -610,6 +610,7 @@ class LKApi {
         }));
     await Future.wait([
       client.invalidateCacheKey('book_detail_$uid-$bookId'),
+      client.invalidateCacheKey('reader_bootstrap_$uid-$bookId'),
       if (uid > 0) client.invalidateCachePrefix('public_bookshelf_$uid-'),
       _invalidateOwnPublicProfile(uid: uid),
     ]);
@@ -639,18 +640,21 @@ class LKApi {
   }
 
   static Future<void> saveHistory(
-          int bookId, int volumeId, int chapterId, int progressPercent,
-          {int readFinished = 0}) =>
-      client.post(
-          '/api/new-content-read/save-book-history',
-          client.authed({
-            'book_id': bookId,
-            'volume_id': volumeId,
-            'chapter_id': chapterId,
-            'progress_percent': progressPercent,
-            'read_finished': readFinished,
-            'source': 'android',
-          }));
+      int bookId, int volumeId, int chapterId, int progressPercent,
+      {int readFinished = 0}) async {
+    await client.post(
+        '/api/new-content-read/save-book-history',
+        client.authed({
+          'book_id': bookId,
+          'volume_id': volumeId,
+          'chapter_id': chapterId,
+          'progress_percent': progressPercent,
+          'read_finished': readFinished,
+          'source': 'android',
+        }));
+    await client.invalidateCacheKey(
+        'reader_bootstrap_${client.session.uid}-$bookId');
+  }
 
   /// 上报真实阅读会话的进度。服务器是否计入阅读任务、是否产生奖励，
   /// 由站点自行校验；客户端不在本地增加轻币。
@@ -675,9 +679,12 @@ class LKApi {
             'source': 'android',
           }));
 
-  static Future<void> deleteHistory(int bookId) => client.post(
-      '/api/new-content-read/delete-book-history',
-      client.authed({'book_id': bookId}));
+  static Future<void> deleteHistory(int bookId) async {
+    await client.post('/api/new-content-read/delete-book-history',
+        client.authed({'book_id': bookId}));
+    await client.invalidateCacheKey(
+        'reader_bootstrap_${client.session.uid}-$bookId');
+  }
 
   // ==================== 勇者考试 ====================
 
@@ -746,6 +753,10 @@ class LKApi {
     await client.post('/api/new-content-read/unlock-chapter',
         client.authed({'chapter_id': chapterId}));
     _chapterDetailInFlight.removeWhere((key, _) => key.endsWith(':$chapterId'));
+    await Future.wait([
+      client.invalidateCachePrefix('volume_chapters_'),
+      client.invalidateCachePrefix('reader_bootstrap_${client.session.uid}-'),
+    ]);
   }
 
   /// 读取阅读奖励状态，不触发领取。

@@ -10,10 +10,14 @@ import '../../reader/structured_content.dart';
 import 'epub_models.dart';
 import 'epub_zip_writer.dart';
 
+final RegExp _invalidXmlControlChars =
+    RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]');
+
 /// XML 实体字符转义工具
 String xmlEscape(String text) {
   if (text.isEmpty) return '';
   return text
+      .replaceAll(_invalidXmlControlChars, '')
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;')

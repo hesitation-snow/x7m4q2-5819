@@ -603,23 +603,52 @@ class _BraveQuizPageState extends State<BraveQuizPage> {
   @override
   Widget build(BuildContext context) {
     final loggedIn = LKClient.shared.session.isLoggedIn;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('勇者考试'),
+    final hasInProgressAnswers =
+        _paper != null && _result == null && _answers.isNotEmpty;
+    return PopScope(
+      canPop: !hasInProgressAnswers,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop || _submitting) return;
+        final discard = await showDialog<bool>(
+          animationStyle: AppMotion.style(context),
+          context: context,
+          builder: (dialogCtx) => AlertDialog(
+            title: const Text('放弃当前答题？'),
+            content: const Text('已选择的答案不会被保存，确定要退出勇者考试吗？'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx, false),
+                child: const Text('继续答题'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogCtx, true),
+                child: const Text('退出'),
+              ),
+            ],
+          ),
+        );
+        if (discard == true && context.mounted) {
+          Navigator.of(context).pop();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('勇者考试'),
+        ),
+        body: !loggedIn
+            ? _buildLoggedOut()
+            : _loading
+                ? _buildLoading()
+                : _error != null
+                    ? _buildError()
+                    : _result != null
+                        ? _buildResult()
+                        : _status?.answered == true || _status?.available == false
+                            ? _buildUnavailable()
+                            : _paper == null
+                                ? _buildError()
+                                : _buildQuiz(),
       ),
-      body: !loggedIn
-          ? _buildLoggedOut()
-          : _loading
-              ? _buildLoading()
-              : _error != null
-                  ? _buildError()
-                  : _result != null
-                      ? _buildResult()
-                      : _status?.answered == true || _status?.available == false
-                          ? _buildUnavailable()
-                          : _paper == null
-                              ? _buildError()
-                              : _buildQuiz(),
     );
   }
 }

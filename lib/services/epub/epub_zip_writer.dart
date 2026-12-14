@@ -75,9 +75,14 @@ class EpubZipWriter {
     }
     final raf = await targetFile.open(mode: FileMode.write);
     final writer = EpubZipWriter._(raf);
-    // 写入 EPUB 规范规定的第一个未压缩 entry: mimetype
-    await writer._writeMimetypeEntry();
-    return writer;
+    try {
+      // 写入 EPUB 规范规定的第一个未压缩 entry: mimetype
+      await writer._writeMimetypeEntry();
+      return writer;
+    } catch (_) {
+      await raf.close();
+      rethrow;
+    }
   }
 
   /// 转换当前时间为 MS-DOS 日期与时间

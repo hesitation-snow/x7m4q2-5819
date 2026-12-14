@@ -196,6 +196,45 @@ void main() {
     expect(handler.artUris.last, updatedArt);
     session.dispose();
   });
+
+  test('reportPlaybackError resets sleepTimer mode and SpeechAudioCache recovers from temp dir error', () async {
+    final handler = _Handler();
+    final session = ReaderSpeechSession(
+      handler: handler,
+      synthesizer: _Synth(),
+      cache: cache,
+    );
+    await session.start(
+      [_seg('one', 0)],
+      accountId: 'user',
+      config: config,
+      title: 'Book',
+    );
+    session.setSleepTimer(PlaybackSleepTimer.minutes15);
+    expect(session.sleepTimer, PlaybackSleepTimer.minutes15);
+    session.reportPlaybackError(StateError('audio failed'));
+    expect(session.isStopped, isTrue);
+    expect(session.sleepTimer, PlaybackSleepTimer.none);
+    expect(session.sleepTimerExpiresAt, isNull);
+    session.dispose();
+
+    var failNext = true;
+    final flakyCache = SpeechAudioCache(
+      temporaryDirectory: () async {
+        if (failNext) {
+          failNext = false;
+          throw const FileSystemException('transient temp dir failure');
+        }
+        return temp;
+      },
+      budgetBytes: 1024 * 1024,
+    );
+    await expectLater(
+      flakyCache.get('user', 'hello', config),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await flakyCache.get('user', 'hello', config), isNull);
+  });
 }
 
 class _DelayedSynth implements SpeechAudioSynthesizer {

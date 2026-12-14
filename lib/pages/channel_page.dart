@@ -12,6 +12,7 @@ import '../widgets/content_state_view.dart';
 import '../widgets/filtered_list_continuation.dart';
 import '../widgets/scrollable_status.dart';
 import 'book_detail_page.dart';
+import 'home_book_actions.dart';
 
 /// 分区频道页(轻小说/原创/同人/EPUB/更新)
 class ChannelPage extends StatefulWidget {
@@ -176,9 +177,17 @@ class _ChannelPageState extends State<ChannelPage> {
               )
             : _loading && _items.isEmpty
                 ? const ScrollableStatus(child: LkLoadingIndicator())
-                : visibleItems.isEmpty && _items.isNotEmpty
-                    ? ListView(
-                        physics: const AlwaysScrollableScrollPhysics(),
+                : _items.isEmpty
+                    ? ScrollableStatus(
+                        child: ContentStateView(
+                          icon: Icons.inbox_outlined,
+                          message: '暂无作品内容',
+                          onRetry: () => _load(1, false, forceRefresh: true),
+                        ),
+                      )
+                    : visibleItems.isEmpty && _items.isNotEmpty
+                        ? ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
                         children: [
                           FilteredListContinuation(
                             message: '当前列表作品已根据“隐藏勇者书籍”设置过滤',
@@ -219,6 +228,8 @@ class _ChannelPageState extends State<ChannelPage> {
                                     return BookCard(
                                       key: ValueKey(book.bookId),
                                       book: book,
+                                      onLongPress: () =>
+                                          showHomeBookActions(context, book),
                                       onTap: () => Navigator.push(
                                         context,
                                         MaterialPageRoute(
@@ -255,6 +266,8 @@ class _ChannelPageState extends State<ChannelPage> {
                                     return BookGridCard(
                                       key: ValueKey(book.bookId),
                                       book: book,
+                                      onLongPress: () =>
+                                          showHomeBookActions(context, book),
                                       onTap: () => Navigator.push(
                                         context,
                                         MaterialPageRoute(
@@ -407,9 +420,17 @@ class _RankPageState extends State<RankPage> {
               )
             : _loading && _items.isEmpty
                 ? const ScrollableStatus(child: LkLoadingIndicator())
-                : visibleItems.isEmpty && _items.isNotEmpty
-                    ? const ScrollableStatus(
+                : _items.isEmpty
+                    ? ScrollableStatus(
                         child: ContentStateView(
+                          icon: Icons.leaderboard_outlined,
+                          message: '暂无排行榜作品',
+                          onRetry: () => _load(forceRefresh: true),
+                        ),
+                      )
+                    : visibleItems.isEmpty && _items.isNotEmpty
+                        ? const ScrollableStatus(
+                            child: ContentStateView(
                           message: '当前排行榜作品已根据“隐藏勇者书籍”设置过滤',
                           icon: Icons.visibility_off_outlined,
                         ),
@@ -434,6 +455,8 @@ class _RankPageState extends State<RankPage> {
                                     return BookCard(
                                       book: book,
                                       rank: i + 1,
+                                      onLongPress: () =>
+                                          showHomeBookActions(context, book),
                                       onTap: () => Navigator.push(
                                         context,
                                         MaterialPageRoute(
@@ -461,6 +484,8 @@ class _RankPageState extends State<RankPage> {
                                     return BookGridCard(
                                       book: book,
                                       rank: i + 1,
+                                      onLongPress: () =>
+                                          showHomeBookActions(context, book),
                                       onTap: () => Navigator.push(
                                         context,
                                         MaterialPageRoute(

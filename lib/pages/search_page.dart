@@ -21,7 +21,11 @@ import 'home_book_actions.dart';
 class SearchPage extends StatefulWidget {
   /// 从详情页标签跳转时传入的初始标签
   final String? initialTag;
-  const SearchPage({super.key, this.initialTag});
+
+  /// 从作品详情作者名等入口跳转时传入的初始关键词
+  final String? initialQuery;
+
+  const SearchPage({super.key, this.initialTag, this.initialQuery});
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -93,13 +97,18 @@ class _SearchPageState extends State<SearchPage> {
     LKStore.braveBookRevision.addListener(_onHideBraveRev);
     LKStore.gridColumnCount.addListener(_onHideBraveRev);
     unawaited(_loadSearchHistory());
+    final trimmedInitialQuery = widget.initialQuery?.trim();
+    if (trimmedInitialQuery != null && trimmedInitialQuery.isNotEmpty) {
+      _controller.text = trimmedInitialQuery;
+    }
     _tag = widget.initialTag;
     if (_hasValidTaxonomyCache) {
       _tags = _cachedTags;
       _channels = _cachedChannels;
     }
     final taxonomyFuture = _loadTaxonomy();
-    if (widget.initialTag != null) {
+    if (widget.initialTag != null ||
+        (trimmedInitialQuery != null && trimmedInitialQuery.isNotEmpty)) {
       _loading = true;
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         await taxonomyFuture;

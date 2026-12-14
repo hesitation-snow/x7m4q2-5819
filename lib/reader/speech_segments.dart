@@ -131,8 +131,7 @@ bool _isPunctuationOrSymbol(int unit) =>
     (unit >= 0xff01 && unit <= 0xff0f) ||
     (unit >= 0xff1a && unit <= 0xff20) ||
     (unit >= 0xff3b && unit <= 0xff40) ||
-    (unit >= 0xff5b && unit <= 0xff65) ||
-    (unit >= 0x1f000 && unit <= 0x1faff);
+    (unit >= 0xff5b && unit <= 0xff65);
 
 void _appendSpeakableRange(
   List<SpeechSegment> output,

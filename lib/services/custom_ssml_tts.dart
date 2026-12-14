@@ -358,7 +358,11 @@ class CustomSsmlTts {
     }
   }
 
-  static String _escape(String input) => const HtmlEscape().convert(input);
+  static final RegExp _invalidXmlControlChars =
+      RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]');
+
+  static String _escape(String input) =>
+      const HtmlEscape().convert(input.replaceAll(_invalidXmlControlChars, ''));
 
   void close() => _client.close();
 }

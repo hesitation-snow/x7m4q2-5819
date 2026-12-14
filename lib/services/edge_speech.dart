@@ -151,7 +151,11 @@ class EdgeSpeechClient {
     ).join();
   }
 
+  static final RegExp _invalidXmlControlChars =
+      RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]');
+
   static String escapeXml(String source) => source
+      .replaceAll(_invalidXmlControlChars, '')
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;')

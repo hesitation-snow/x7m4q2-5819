@@ -51,6 +51,11 @@ class LKClient {
   static final dynamicDeleted =
       ValueNotifier<({int viewerUid, int dynamicId, int rev})?>(null);
 
+  /// 已由服务器确认的动态点赞变更，供动态流、个人主页与详情页实时同步。
+  static final dynamicLikeChanged =
+      ValueNotifier<({int viewerUid, int dynamicId, bool liked, int rev})?>(
+          null);
+
   /// 已由服务器确认的动态评论数变动，供动态流与个人主页实时同步。
   static final dynamicCommentCountChanged =
       ValueNotifier<({int viewerUid, int dynamicId, int delta, int rev})?>(

@@ -1696,8 +1696,7 @@ class _ReaderPageState extends State<ReaderPage>
     final anchor = _positionController.value;
     final frac = _progress;
     if (_positionRestored && anchor != null) {
-      unawaited(ReaderPrefs.setReadPosFrac(widget.chapterId, frac));
-      unawaited(ReaderPrefs.setPosition(widget.chapterId, anchor));
+      unawaited(ReaderPrefs.saveReadingProgress(widget.chapterId, frac, anchor));
     }
   }
 
@@ -2709,7 +2708,10 @@ class _ReaderPageState extends State<ReaderPage>
           ? 2
           : 0;
 
-  Future<List<_BodyBlock>> _parseBlocks(LKChapterDetail d) async {
+  Future<List<_BodyBlock>> _parseBlocks(
+    LKChapterDetail d, {
+    int depth = 0,
+  }) async {
     final mode = _scriptMode;
     final enhanced = LKStore.enhancedContentStyleEnabled.value;
     final indent = _typography.firstLineIndentChars > 0;
@@ -2799,9 +2801,10 @@ class _ReaderPageState extends State<ReaderPage>
 
     // A rapid script-mode or style change supersedes this parse instead of briefly
     // showing content produced for the previous selection.
-    if (mode != _scriptMode ||
-        enhanced != LKStore.enhancedContentStyleEnabled.value) {
-      return _parseBlocks(d);
+    if (depth < 2 &&
+        (mode != _scriptMode ||
+            enhanced != LKStore.enhancedContentStyleEnabled.value)) {
+      return _parseBlocks(d, depth: depth + 1);
     }
     final result = List<_BodyBlock>.unmodifiable(
         blocks.isEmpty ? [_BodyBlock.text('(本章暂无内容)')] : blocks);
@@ -3142,7 +3145,9 @@ class _ReaderPageState extends State<ReaderPage>
   /// 正文内链接:系统浏览器打开
   Future<void> _openLink(String url) async {
     var u = url.trim();
-    if (!u.startsWith('http://') && !u.startsWith('https://')) {
+    if (u.startsWith('//')) {
+      u = 'https:$u';
+    } else if (!RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:').hasMatch(u)) {
       u = 'https://$u';
     }
     try {
@@ -3241,13 +3246,17 @@ class _ReaderPageState extends State<ReaderPage>
       return source;
     }
     final block = _blocks[anchor.blockIndex];
-    var offset = anchor.textOffset ?? 0;
+    final speakText = block.structured?.speakableText ?? block.text;
+    var offset = block.structured?.speakableOffsetForTextOffset(
+          anchor.textOffset ?? 0,
+        ) ??
+        (anchor.textOffset ?? 0).clamp(0, speakText.length);
     if (offset > 0 &&
-        offset < block.text.length &&
-        block.text.codeUnitAt(offset - 1) >= 0xd800 &&
-        block.text.codeUnitAt(offset - 1) <= 0xdbff &&
-        block.text.codeUnitAt(offset) >= 0xdc00 &&
-        block.text.codeUnitAt(offset) <= 0xdfff) {
+        offset < speakText.length &&
+        speakText.codeUnitAt(offset - 1) >= 0xd800 &&
+        speakText.codeUnitAt(offset - 1) <= 0xdbff &&
+        speakText.codeUnitAt(offset) >= 0xdc00 &&
+        speakText.codeUnitAt(offset) <= 0xdfff) {
       offset--;
     }
     final index = source.indexWhere((segment) =>
@@ -3261,11 +3270,12 @@ class _ReaderPageState extends State<ReaderPage>
         offset >= segment.endOffset) {
       return source.skip(index).toList(growable: false);
     }
+    final safeEnd = segment.endOffset.clamp(offset, speakText.length);
     final trimmed = TtsSegment(
       blockIndex: segment.blockIndex,
       startOffset: offset,
-      endOffset: segment.endOffset,
-      text: block.text.substring(offset, segment.endOffset),
+      endOffset: safeEnd,
+      text: speakText.substring(offset, safeEnd),
     );
     return [trimmed, ...source.skip(index + 1)];
   }
@@ -3870,6 +3880,7 @@ class _ReaderPageState extends State<ReaderPage>
     _ttsSessionError = session.error;
     _ttsContinuousChapter = transfer.continuousChapter;
     _ttsLanguageFilter = transfer.languageFilter;
+    session.removeListener(_onSpeechSessionChanged);
     session.addListener(_onSpeechSessionChanged);
     _bindSpeechChapterAdvance(session);
     activeReaderAudioHandler?.bindSpeechSessionControls(
@@ -4315,6 +4326,7 @@ class _ReaderPageState extends State<ReaderPage>
     _backgroundVolumeId = null;
     _lastSpeechScrollKey = null;
     _ttsSessionError = null;
+    speech.removeListener(_onSpeechSessionChanged);
     speech.addListener(_onSpeechSessionChanged);
     _bindSpeechChapterAdvance(speech);
     handler.bindSpeechSessionControls(
@@ -5078,12 +5090,12 @@ class _ReaderPageState extends State<ReaderPage>
                                   if (raw == null || _blocks.isEmpty) return;
                                   final position = _normalizeAnchor(raw);
                                   final block = _blocks[position.blockIndex];
-                                  final offset = position.textOffset ?? 0;
-                                  final start = (offset - 24)
-                                      .clamp(0, block.text.length);
-                                  final end = (offset + 24)
-                                      .clamp(0, block.text.length);
-                                  if (block.image == null && start == end) {
+                                  final slice = _safeUtf16BookmarkSlice(
+                                    block.text,
+                                    position.textOffset ?? 0,
+                                  );
+                                  if (block.image == null &&
+                                      slice.snippet.isEmpty) {
                                     showFloatingPrompt(
                                         context, '此位置没有可保存的正文');
                                     return;
@@ -5095,9 +5107,8 @@ class _ReaderPageState extends State<ReaderPage>
                                       chapterId: widget.chapterId,
                                       chapterTitle: _title,
                                       position: position,
-                                      context:
-                                          block.text.substring(start, end),
-                                      contextOffset: offset - start,
+                                      context: slice.snippet,
+                                      contextOffset: slice.contextOffset,
                                       createdAt: now,
                                       imageFingerprint: block.image == null
                                           ? null
@@ -8075,4 +8086,39 @@ class _UnavailableReaderCustomPreviewPlayer implements CustomTtsPreviewPlayer {
 
   @override
   Future<void> stop() async {}
+}
+
+({String snippet, int contextOffset}) _safeUtf16BookmarkSlice(
+  String text,
+  int rawOffset,
+) {
+  bool isHigh(int u) => u >= 0xd800 && u <= 0xdbff;
+  bool isLow(int u) => u >= 0xdc00 && u <= 0xdfff;
+
+  final offset = rawOffset.clamp(0, text.length);
+  var start = (offset - 24).clamp(0, text.length);
+  var end = (offset + 24).clamp(start, text.length);
+  if (start > 0 &&
+      start < text.length &&
+      isLow(text.codeUnitAt(start)) &&
+      isHigh(text.codeUnitAt(start - 1))) {
+    start--;
+  }
+  if (end > 0 &&
+      end < text.length &&
+      isLow(text.codeUnitAt(end)) &&
+      isHigh(text.codeUnitAt(end - 1))) {
+    end++;
+  }
+  var safeOffset = offset.clamp(start, end);
+  if (safeOffset > start &&
+      safeOffset < end &&
+      isLow(text.codeUnitAt(safeOffset)) &&
+      isHigh(text.codeUnitAt(safeOffset - 1))) {
+    safeOffset--;
+  }
+  return (
+    snippet: text.substring(start, end),
+    contextOffset: safeOffset - start,
+  );
 }

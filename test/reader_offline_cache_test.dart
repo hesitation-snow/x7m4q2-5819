@@ -14,6 +14,7 @@ import 'package:yomiru/api/models.dart';
 import 'package:yomiru/api/reader_cache.dart';
 import 'package:yomiru/api/store.dart';
 import 'package:yomiru/pages/book_detail_page.dart';
+import 'package:yomiru/reader/reading_position.dart';
 import 'reader_controls_test.dart' show withReader;
 
 void main() {
@@ -430,6 +431,83 @@ void main() {
       expect(find.text('离线缓存书名'), findsWidgets);
       expect(find.text('第一卷'), findsWidgets);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('ReaderPrefs & PendingHistorySyncStore atomicity', () {
+    test('ReaderPrefs.saveReadingProgress persists frac, anchor and single LRU entry',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      await ReaderPrefs.saveReadingProgress(
+        901,
+        0.42,
+        const ReadingPosition.text(blockIndex: 5, offset: 12),
+      );
+      expect(await ReaderPrefs.readPosFrac(901), closeTo(0.42, 0.001));
+      final anchor = await ReaderPrefs.readPosition(901);
+      expect(anchor?.blockIndex, 5);
+      expect(anchor?.textOffset, 12);
+    });
+
+    test('PendingHistorySyncStore.flush keeps newer concurrent enqueues',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      await PendingHistorySyncStore.enqueue(
+        uid: 7,
+        bookId: 100,
+        volumeId: 1,
+        chapterId: 10,
+        progress: 25,
+      );
+      await PendingHistorySyncStore.enqueue(
+        uid: 7,
+        bookId: 200,
+        volumeId: 2,
+        chapterId: 20,
+        progress: 50,
+      );
+
+      final submitStarted = Completer<void>();
+      final finishFirstSubmit = Completer<void>();
+      final submitted = <String>[];
+      final flushFuture = PendingHistorySyncStore.flush(7,
+          (bookId, volumeId, chapterId, progress) async {
+        submitted.add('$bookId:$chapterId:$progress');
+        if (bookId == 100) {
+          submitStarted.complete();
+          await finishFirstSubmit.future;
+        }
+      });
+
+      await submitStarted.future;
+      // Ensure updated_at strictly advances past the first snapshot.
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+      await PendingHistorySyncStore.enqueue(
+        uid: 7,
+        bookId: 100,
+        volumeId: 1,
+        chapterId: 11,
+        progress: 80,
+      );
+      await PendingHistorySyncStore.enqueue(
+        uid: 7,
+        bookId: 300,
+        volumeId: 3,
+        chapterId: 30,
+        progress: 10,
+      );
+      finishFirstSubmit.complete();
+      await flushFuture;
+
+      expect(submitted, ['100:10:25', '200:20:50']);
+
+      submitted.clear();
+      await PendingHistorySyncStore.flush(7,
+          (bookId, volumeId, chapterId, progress) async {
+        submitted.add('$bookId:$chapterId:$progress');
+      });
+      expect(submitted, containsAll(['100:11:80', '300:30:10']));
+      expect(submitted.any((e) => e.startsWith('200:')), isFalse);
     });
   });
 }

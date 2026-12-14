@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui show BoxHeightStyle, BoxWidthStyle, TextBox;
+import 'dart:ui' as ui show BoxHeightStyle, BoxWidthStyle, LineMetrics, TextBox;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
@@ -221,21 +221,68 @@ class StructuredBlock {
     if (runs.isEmpty) return text;
     final buffer = StringBuffer();
     for (final run in runs) {
-      final ruby = run.rubyText;
-      if (ruby != null && ruby.isNotEmpty) {
-        final suffix = '($ruby)';
-        if (run.text.endsWith(suffix)) {
-          final base = run.text.substring(0, run.text.length - suffix.length);
-          if (base.isNotEmpty &&
-              (run.rubyBaseText == null || run.rubyBaseText == base)) {
-            buffer.write(base);
-            continue;
-          }
-        }
-      }
-      buffer.write(run.text);
+      buffer.write(_speakableTextForRun(run));
     }
     return buffer.toString();
+  }
+
+  /// 将原始 `text` 字符偏移映射到 `speakableText` 偏移，保证从注音锚点起读不切错字符或拆断代理对。
+  int speakableOffsetForTextOffset(int textOffset) {
+    final speakable = speakableText;
+    if (speakable.isEmpty) return 0;
+    if (runs.isEmpty) {
+      return _clampUtf16Boundary(speakable, textOffset);
+    }
+    final clampedRaw = textOffset.clamp(0, text.length);
+    var rawCursor = 0;
+    var speakCursor = 0;
+    int mapped = 0;
+    var resolved = false;
+    for (final run in runs) {
+      final rawPiece = run.text;
+      final speakPiece = _speakableTextForRun(run);
+      final rawEnd = rawCursor + rawPiece.length;
+      if (clampedRaw <= rawEnd) {
+        final delta = (clampedRaw - rawCursor).clamp(0, speakPiece.length);
+        mapped = speakCursor + delta;
+        resolved = true;
+        break;
+      }
+      rawCursor = rawEnd;
+      speakCursor += speakPiece.length;
+    }
+    if (!resolved) {
+      mapped = speakCursor;
+    }
+    return _clampUtf16Boundary(speakable, mapped);
+  }
+
+  static String _speakableTextForRun(StructuredInlineRun run) {
+    final ruby = run.rubyText;
+    if (ruby != null && ruby.isNotEmpty) {
+      final suffix = '($ruby)';
+      if (run.text.endsWith(suffix)) {
+        final base = run.text.substring(0, run.text.length - suffix.length);
+        if (base.isNotEmpty &&
+            (run.rubyBaseText == null || run.rubyBaseText == base)) {
+          return base;
+        }
+      }
+    }
+    return run.text;
+  }
+
+  static int _clampUtf16Boundary(String value, int offset) {
+    var clamped = offset.clamp(0, value.length);
+    if (clamped > 0 &&
+        clamped < value.length &&
+        value.codeUnitAt(clamped - 1) >= 0xd800 &&
+        value.codeUnitAt(clamped - 1) <= 0xdbff &&
+        value.codeUnitAt(clamped) >= 0xdc00 &&
+        value.codeUnitAt(clamped) <= 0xdfff) {
+      clamped--;
+    }
+    return clamped;
   }
 
   /// 注音的正文字符范围。区间沿用 [text] 的 UTF-16 偏移，和分页、选区一致。
@@ -771,6 +818,7 @@ Offset? _verticalAnnotationPosition({
   required TextPainter notePainter,
   required StructuredVerticalAnnotation annotation,
   required Size size,
+  List<ui.LineMetrics>? lineMetrics,
 }) {
   if (annotation.start < 0 ||
       annotation.end <= annotation.start ||
@@ -808,7 +856,7 @@ Offset? _verticalAnnotationPosition({
   final left = markerBox.left;
   // Use the marker's own line, including when it wraps after the preceding
   // character. unscaledAscent excludes the user's extra line-height leading.
-  final lines = isFootnote ? paragraph.computeLineMetrics() : null;
+  final lines = isFootnote ? (lineMetrics ?? paragraph.computeLineMetrics()) : null;
   final line = lines?.firstWhere(
     (line) =>
         (markerBox.top + markerBox.bottom) / 2 >= line.baseline - line.ascent &&
@@ -1055,6 +1103,7 @@ class _StructuredRubyPainter extends CustomPainter {
       final dy = firstTop - notePainter.height - rubyGap;
       notePainter.paint(canvas, Offset(dx, dy));
     }
+    List<ui.LineMetrics>? cachedLineMetrics;
     for (final annotation in verticalAnnotations.expand(
         (annotation) => _verticalAnnotationFragments(paragraph, annotation))) {
       notePainter.text = TextSpan(
@@ -1067,6 +1116,9 @@ class _StructuredRubyPainter extends CustomPainter {
         notePainter: notePainter,
         annotation: annotation,
         size: size,
+        lineMetrics: annotation.footnoteReference != null
+            ? (cachedLineMetrics ??= paragraph.computeLineMetrics())
+            : null,
       );
       if (position != null) notePainter.paint(canvas, position);
     }

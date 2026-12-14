@@ -99,7 +99,20 @@ class _MessagesPageState extends State<_MessagesPageBody>
     };
     _tabs = MotionTabController(length: _messageCategories.length, vsync: this)
       ..addListener(_handleTabChanged);
+    unawaited(_loadEmojis());
     unawaited(_loadInitial());
+  }
+
+  Future<void> _loadEmojis() async {
+    if (YomiruEmojiCatalog.urls.isNotEmpty) return;
+    try {
+      await YomiruEmojiCatalog.load();
+      if (mounted && YomiruEmojiCatalog.urls.isNotEmpty) {
+        setState(() {});
+      }
+    } catch (_) {
+      // 表情目录不可用时保留原始文本，不影响消息查看。
+    }
   }
 
   Future<void> _loadInitial() async {

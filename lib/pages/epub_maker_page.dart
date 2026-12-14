@@ -429,10 +429,11 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
                     children: [
                       CoverImage(
                         url: b.coverUrl,
+                        bookId: b.bookId,
                         width: 60,
                         height: 82,
                         radius: 6,
-                        isBrave: b.isBrave,
+                        isBrave: b.isBrave || LKStore.isBraveBook(b.bookId),
                       ),
                       const SizedBox(width: 14),
                       Expanded(
@@ -701,7 +702,12 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
     };
 
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        20,
+        20,
+        20 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         // 5 阶段进度条
         _buildStepper(currentStep, isTxt: task.options.exportAsTxt),
@@ -1078,6 +1084,7 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
       children: [
         Expanded(
           child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.all(20),
             children: [
               // 5 阶段进度条（第 2 步：封面标题/确认标题）
@@ -1404,6 +1411,9 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
     } else if (task.coverUrl.isNotEmpty) {
       imageWidget = CoverImage(
         url: task.coverUrl,
+        bookId: task.bookId,
+        isBrave: (task.bookId == widget.book.bookId && widget.book.isBrave) ||
+            LKStore.isBraveBook(task.bookId),
         width: 120,
         height: 168,
         fit: BoxFit.cover,
@@ -1473,6 +1483,9 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
     if (task.coverUrl.isNotEmpty) {
       return CoverImage(
         url: task.coverUrl,
+        bookId: task.bookId,
+        isBrave: (task.bookId == widget.book.bookId && widget.book.isBrave) ||
+            LKStore.isBraveBook(task.bookId),
         width: 64,
         height: 90,
         fit: BoxFit.cover,

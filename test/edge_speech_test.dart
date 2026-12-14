@@ -70,4 +70,9 @@ void main() {
     );
     expect(voice.id, 'ja-JP-NanamiNeural');
   });
+
+  test('escapeXml strips illegal XML control characters safely', () {
+    const raw = 'hello\x00\x08\x0B\x1F\x7F\nworld & <test>';
+    expect(EdgeSpeechClient.escapeXml(raw), 'hello\nworld &amp; &lt;test&gt;');
+  });
 }

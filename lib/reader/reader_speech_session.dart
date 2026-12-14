@@ -87,12 +87,17 @@ class SpeechAudioCache {
   Future<Directory>? _rootFuture;
   int _writesSinceEvict = 0;
   Future<void>? _evictInFlight;
-  Future<Directory> _root() =>
-      _rootFuture ??= _temporaryDirectory().then((d) async {
-        final dir = Directory('${d.path}/$cacheDirectoryName');
-        await dir.create(recursive: true);
-        return dir;
-      });
+  Future<Directory> _root() => _rootFuture ??= () async {
+        try {
+          final d = await _temporaryDirectory();
+          final dir = Directory('${d.path}/$cacheDirectoryName');
+          await dir.create(recursive: true);
+          return dir;
+        } catch (_) {
+          _rootFuture = null;
+          rethrow;
+        }
+      }();
 
   static Future<Directory> _cacheDirectory(
       {Future<Directory> Function()? temporaryDirectory}) async {
@@ -717,6 +722,7 @@ class ReaderSpeechSession extends ChangeNotifier {
     _endLoading();
     _gapTimer?.cancel();
     _sleepTimer?.cancel();
+    _sleepMode = PlaybackSleepTimer.none;
     _sleepTimerExpiresAt = null;
     unawaited(_controlStop(handler.stop).catchError((Object _) {}));
     _notify();

@@ -327,4 +327,24 @@ void main() {
     expect(find.text('second 0'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('initialQuery prefills search box and queries by keyword not tag',
+      (tester) async {
+    final calls = <Map<String, dynamic>>[];
+    LKApi.client = LKClient.forTesting(httpClient: MockClient((request) async {
+      if (request.url.path.contains('taxonomy')) return response(taxonomy);
+      final data = Map<String, dynamic>.from(jsonDecode(request.body) as Map);
+      calls.add(data);
+      return response(books('作者作品'));
+    }));
+    await tester.pumpWidget(
+        const MaterialApp(home: SearchPage(initialQuery: 'AuthorName')));
+    await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.controller?.text, 'AuthorName');
+    expect(calls.first['q'], 'AuthorName');
+    expect(calls.first['tag'], isNull);
+    expect(find.text('作者作品 0'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

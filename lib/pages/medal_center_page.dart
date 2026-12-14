@@ -257,6 +257,87 @@ class _MedalCenterPageState extends State<_MedalCenterPageBody> {
     );
   }
 
+  Future<void> _previewMedal(LKMedal medal, String imageUrl) async {
+    if (imageUrl.isEmpty) return;
+    await showDialog<void>(
+      context: context,
+      animationStyle: AppMotion.style(context),
+      builder: (dialogContext) {
+        final scheme = Theme.of(dialogContext).colorScheme;
+        return Dialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: IconButton(
+                      tooltip: '关闭',
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () => Navigator.pop(dialogContext),
+                    ),
+                  ),
+                  Container(
+                    width: 200,
+                    height: 200,
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest
+                          .withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: InteractiveViewer(
+                      minScale: 1.0,
+                      maxScale: 3.0,
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Image(
+                          image: YomiruMedalCache.originalProvider(imageUrl),
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => Icon(
+                            Icons.military_tech_outlined,
+                            size: 72,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    medal.name.isEmpty ? '未命名勋章' : medal.name,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(dialogContext)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    medal.equipped ? '当前已佩戴' : '已拥有',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(dialogContext)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _medalCard(LKMedal medal) {
     final image = _imageUrl(medal.image);
     final busy = _busy.contains(medal.medalId);
@@ -267,19 +348,36 @@ class _MedalCenterPageState extends State<_MedalCenterPageBody> {
         child: Column(
           children: [
             Expanded(
-              child: image.isEmpty || LKStore.dataSaverMode.value
-                  ? Icon(Icons.military_tech_outlined,
-                      size: 58,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant)
-                  : Image(
-                      image: YomiruMedalCache.provider(image),
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => Icon(
-                          Icons.military_tech_outlined,
-                          size: 58,
-                          color:
-                              Theme.of(context).colorScheme.onSurfaceVariant),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: LKStore.dataSaverMode,
+                builder: (context, dataSaver, _) {
+                  if (image.isEmpty || dataSaver) {
+                    return Icon(Icons.military_tech_outlined,
+                        size: 58,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant);
+                  }
+                  return Tooltip(
+                    message: '查看大图',
+                    child: Semantics(
+                      button: true,
+                      label: '预览勋章图标',
+                      child: GestureDetector(
+                        onTap: () => unawaited(_previewMedal(medal, image)),
+                        child: Image(
+                          image: YomiruMedalCache.provider(image),
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => Icon(
+                              Icons.military_tech_outlined,
+                              size: 58,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant),
+                        ),
+                      ),
                     ),
+                  );
+                },
+              ),
             ),
             Text(
               medal.name.isEmpty ? '未命名勋章' : medal.name,
