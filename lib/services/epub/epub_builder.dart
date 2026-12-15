@@ -530,6 +530,7 @@ nav#toc li {
       }
 
       // 处理插画
+      final existingImageNames = <String>{};
       if (ctx.includeIllustrations && await imagesDir.exists()) {
         final imageEntries = imagesDir
             .listSync()
@@ -538,6 +539,7 @@ nav#toc li {
         var imgIndex = 1;
         for (final imgFile in imageEntries) {
           final fileName = imgFile.uri.pathSegments.last;
+          existingImageNames.add(fileName);
           final entryPath = 'EPUB/images/$fileName';
           String mime = mimeTypeForFile(fileName);
           if (mime != 'image/svg+xml' && mime != 'image/avif') {
@@ -560,8 +562,6 @@ nav#toc li {
             isCover: false,
           ));
           // 映射规则：原 URL/hash 映射到 relative path
-          final rawKey = Uri.decodeComponent(fileName);
-          urlToRelMap[rawKey] = '../images/$fileName';
           urlToRelMap[fileName] = '../images/$fileName';
           imgIndex++;
         }
@@ -574,7 +574,11 @@ nav#toc li {
           final map = jsonDecode(await imageMetaFile.readAsString())
               as Map<String, dynamic>;
           for (final entry in map.entries) {
-            urlToRelMap[entry.key] = '../images/${entry.value}';
+            final mappedName = '${entry.value}'.trim();
+            if (mappedName.isNotEmpty &&
+                existingImageNames.contains(mappedName)) {
+              urlToRelMap[entry.key] = '../images/$mappedName';
+            }
           }
         } catch (_) {}
       }

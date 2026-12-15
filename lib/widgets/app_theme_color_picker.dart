@@ -65,7 +65,6 @@ class _AppThemeColorSectionState extends State<AppThemeColorSection> {
   bool _isCustomColor = false;
   bool _wheelExpanded = false;
   late HSVColor _hsv;
-  Timer? _commitTimer;
   int? _pendingSeedColor;
   bool _draggingWheel = false;
 
@@ -80,7 +79,6 @@ class _AppThemeColorSectionState extends State<AppThemeColorSection> {
 
   @override
   void dispose() {
-    _commitTimer?.cancel();
     _flushPendingSeedColor();
     LKStore.themeSeedColor.removeListener(_onStoreColorChanged);
     super.dispose();
@@ -93,15 +91,6 @@ class _AppThemeColorSectionState extends State<AppThemeColorSection> {
     if (LKStore.themeSeedColor.value != pending) {
       unawaited(LKStore.setThemeSeedColor(pending));
     }
-  }
-
-  void _scheduleCommitSeedColor(int argb) {
-    _pendingSeedColor = argb;
-    _commitTimer?.cancel();
-    _commitTimer = Timer(const Duration(milliseconds: 180), () {
-      _commitTimer = null;
-      _flushPendingSeedColor();
-    });
   }
 
   void _onStoreColorChanged() {
@@ -127,7 +116,6 @@ class _AppThemeColorSectionState extends State<AppThemeColorSection> {
   }
 
   void _selectPreset(Color color, bool isDefault) {
-    _commitTimer?.cancel();
     _pendingSeedColor = null;
     setState(() {
       _currentColor = color;
@@ -166,11 +154,10 @@ class _AppThemeColorSectionState extends State<AppThemeColorSection> {
     });
     final argb = newColor.toARGB32();
     if (commitImmediately) {
-      _commitTimer?.cancel();
       _pendingSeedColor = null;
       unawaited(LKStore.setThemeSeedColor(argb));
     } else {
-      _scheduleCommitSeedColor(argb);
+      _pendingSeedColor = argb;
     }
   }
 
@@ -282,21 +269,31 @@ class _AppThemeColorSectionState extends State<AppThemeColorSection> {
                                         }
                                         ..onEnd = (_) {
                                           _draggingWheel = false;
-                                          _commitTimer?.cancel();
                                           _flushPendingSeedColor();
                                         }
                                         ..onCancel = () {
                                           _draggingWheel = false;
-                                          _commitTimer?.cancel();
                                           _flushPendingSeedColor();
                                         };
                                     },
                                   ),
                                 },
-                                child: CustomPaint(
-                                  size: Size(constraints.maxWidth,
-                                      constraints.maxHeight),
-                                  painter: _ColorWheelPainter(hsv: _hsv),
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    RepaintBoundary(
+                                      child: CustomPaint(
+                                        size: Size(constraints.maxWidth,
+                                            constraints.maxHeight),
+                                        painter: const _ColorWheelPainter(),
+                                      ),
+                                    ),
+                                    CustomPaint(
+                                      size: Size(constraints.maxWidth,
+                                          constraints.maxHeight),
+                                      painter: _ColorWheelThumbPainter(hsv: _hsv),
+                                    ),
+                                  ],
                                 ),
                               );
                             },
@@ -449,9 +446,7 @@ class _EagerPanGestureRecognizer extends PanGestureRecognizer {
 }
 
 class _ColorWheelPainter extends CustomPainter {
-  final HSVColor hsv;
-
-  _ColorWheelPainter({required this.hsv});
+  const _ColorWheelPainter();
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -483,8 +478,21 @@ class _ColorWheelPainter extends CustomPainter {
     );
     final satPaint = Paint()..shader = radialGradient.createShader(rect);
     canvas.drawCircle(center, radius, satPaint);
+  }
 
-    // 3. Draw thumb handle
+  @override
+  bool shouldRepaint(_ColorWheelPainter oldDelegate) => false;
+}
+
+class _ColorWheelThumbPainter extends CustomPainter {
+  final HSVColor hsv;
+
+  _ColorWheelThumbPainter({required this.hsv});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width / 2;
     final rad = hsv.hue * math.pi / 180;
     final dist = hsv.saturation * radius;
     final thumbCenter = Offset(
@@ -506,7 +514,7 @@ class _ColorWheelPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_ColorWheelPainter oldDelegate) {
+  bool shouldRepaint(_ColorWheelThumbPainter oldDelegate) {
     return oldDelegate.hsv != hsv;
   }
 }

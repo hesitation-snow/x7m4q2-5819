@@ -3252,15 +3252,54 @@ class LKRelease {
       );
 }
 
-/// 版本号比较(忽略前导 v 与构建号),a>b 返回 1,a<b 返回 -1
+/// 版本号比较(忽略前导 v 与构建号，遵循 SemVer 预发布版本排序),a>b 返回 1,a<b 返回 -1
 int compareVersions(String a, String b) {
-  final pa = a.replaceFirst(RegExp(r'^v'), '').split('+').first.split('.');
-  final pb = b.replaceFirst(RegExp(r'^v'), '').split('+').first.split('.');
+  String normalize(String raw) =>
+      raw.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first;
+
+  List<String>? splitPre(String normalized) {
+    final dash = normalized.indexOf('-');
+    if (dash < 0) return null;
+    final pre = normalized.substring(dash + 1);
+    return pre.isEmpty ? null : pre.split('.');
+  }
+
+  String splitCore(String normalized) {
+    final dash = normalized.indexOf('-');
+    return dash < 0 ? normalized : normalized.substring(0, dash);
+  }
+
+  final na = normalize(a);
+  final nb = normalize(b);
+  final pa = splitCore(na).split('.');
+  final pb = splitCore(nb).split('.');
   final n = pa.length > pb.length ? pa.length : pb.length;
   for (var i = 0; i < n; i++) {
     final x = i < pa.length ? (int.tryParse(pa[i]) ?? 0) : 0;
     final y = i < pb.length ? (int.tryParse(pb[i]) ?? 0) : 0;
     if (x != y) return x > y ? 1 : -1;
   }
-  return 0;
+
+  final preA = splitPre(na);
+  final preB = splitPre(nb);
+  if (preA == null && preB == null) return 0;
+  if (preA == null) return 1;
+  if (preB == null) return -1;
+
+  final preLen = preA.length < preB.length ? preA.length : preB.length;
+  for (var i = 0; i < preLen; i++) {
+    final segA = preA[i];
+    final segB = preB[i];
+    if (segA == segB) continue;
+    final numA = int.tryParse(segA);
+    final numB = int.tryParse(segB);
+    if (numA != null && numB != null) {
+      return numA > numB ? 1 : -1;
+    }
+    if (numA != null) return -1;
+    if (numB != null) return 1;
+    return segA.compareTo(segB) > 0 ? 1 : -1;
+  }
+  if (preA.length == preB.length) return 0;
+  return preA.length > preB.length ? 1 : -1;
 }

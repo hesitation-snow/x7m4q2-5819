@@ -285,6 +285,7 @@ class ReaderAudioHandler extends BaseAudioHandler
     queueTitle.add(title);
     mediaItem.add(_items[startIndex]);
     try {
+      _restoreVolume();
       await _activateSession(force: true);
       if (_disposed || generation != _sourceGeneration) return;
       if (_continuousSessionPlaying && controlRevision == _controlRevision) {
@@ -307,7 +308,7 @@ class ReaderAudioHandler extends BaseAudioHandler
           controlRevision != _controlRevision) {
         return;
       }
-      await play();
+      await _playInternal(activateSession: false);
     } catch (error) {
       if (!_disposed && generation == _sourceGeneration) {
         _loadingSource = false;
@@ -388,8 +389,15 @@ class ReaderAudioHandler extends BaseAudioHandler
     await _stopLocalPlayer();
   }
 
+  void _restoreVolume() {
+    if (_player case final JustAudioReaderPlayer p) {
+      unawaited(p.player.setVolume(1.0).catchError((_) {}));
+    }
+  }
+
   Future<void> _stopLocalPlayer() async {
     _continuousSessionPlaying = false;
+    _restoreVolume();
     await _player.stop();
     _status = '已停止';
     _reportedPosition = Duration.zero;
@@ -447,13 +455,13 @@ class ReaderAudioHandler extends BaseAudioHandler
                 _sessionActive = false;
                 unawaited(_pauseInternal(clearInterruptionResume: false));
               } else {
-                if (event.type == AudioInterruptionType.duck) {
-                  if (_player case final JustAudioReaderPlayer p) {
-                    unawaited(p.player.setVolume(1.0).catchError((_) {}));
-                  }
-                } else if (_resumeAfterInterruption) {
+                _restoreVolume();
+                if (event.type == AudioInterruptionType.pause &&
+                    _resumeAfterInterruption) {
                   _resumeAfterInterruption = false;
                   unawaited(play());
+                } else {
+                  _resumeAfterInterruption = false;
                 }
               }
             }),
@@ -570,6 +578,7 @@ class ReaderAudioHandler extends BaseAudioHandler
       }
       previous = _previewFile;
       _previewFile = file;
+      _restoreVolume();
       await _activateSession(force: true);
       if (_disposed || generation != _sourceGeneration) return;
       await _player.setSource(ja.AudioSource.file(file.path));
@@ -578,7 +587,9 @@ class ReaderAudioHandler extends BaseAudioHandler
       _loadingSource = false;
       _status = '已就绪';
       _publishState(processingState: AudioProcessingState.ready);
-      if (autoplay && controlRevision == _controlRevision) await play();
+      if (autoplay && controlRevision == _controlRevision) {
+        await _playInternal(activateSession: false);
+      }
     } finally {
       if (!_disposed && generation == _sourceGeneration) {
         _loadingSource = false;
@@ -638,7 +649,9 @@ class ReaderAudioHandler extends BaseAudioHandler
   String get speechStatus => _status;
 
   @override
-  Future<void> play() async {
+  Future<void> play() => _playInternal(activateSession: true);
+
+  Future<void> _playInternal({required bool activateSession}) async {
     _ensureAlive();
     _resumeAfterInterruption = false;
     final ownerCallback = _ttsOwnerCallbacks?.onPlay;
@@ -648,6 +661,8 @@ class ReaderAudioHandler extends BaseAudioHandler
       _publishState(processingState: AudioProcessingState.ready);
       return;
     }
+    if (_loadingSource) return;
+    _restoreVolume();
     final generation = _sourceGeneration;
     final revision = _controlRevision;
     // A paused synthesis/gap must resume through the session first. It may
@@ -661,11 +676,17 @@ class ReaderAudioHandler extends BaseAudioHandler
     if (_speechSessionOwnerKey != null) {
       _continuousSessionPlaying = true;
     }
-    await _activateSession(force: true);
-    if (_disposed ||
-        generation != _sourceGeneration ||
-        revision != _controlRevision) {
-      return;
+    if (activateSession) {
+      await _activateSession(force: true);
+      if (_disposed ||
+          generation != _sourceGeneration ||
+          revision != _controlRevision) {
+        return;
+      }
+      if (_configureSession && !_sessionActive) {
+        _continuousSessionPlaying = false;
+        return;
+      }
     }
     unawaited(_player.play().catchError((Object error) {
       if (!_disposed &&
@@ -889,7 +910,7 @@ class ReaderAudioHandler extends BaseAudioHandler
       },
       updatePosition: effectivePosition,
       bufferedPosition: _player.bufferedPosition,
-      speed: _playbackRate,
+      speed: (_files.isEmpty && _previewFile != null) ? 1.0 : _playbackRate,
       queueIndex: index ?? _player.currentIndex,
       captioningEnabled: false,
       repeatMode: AudioServiceRepeatMode.none,

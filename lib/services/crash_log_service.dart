@@ -1,35 +1,67 @@
 import 'package:flutter/foundation.dart';
 
+import '../api/lk_client.dart';
+
 class CrashLogService {
-  CrashLogService._();
+  CrashLogService._() {
+    LKClient.sessionRev.addListener(clear);
+  }
 
   static final CrashLogService instance = CrashLogService._();
   static const int maxEntries = 30;
 
   final List<String> _entries = <String>[];
 
-  static final List<RegExp> _sensitivePatterns = <RegExp>[
-    RegExp(
-      r'(["\x27]?(?:security_key|securityKey|cookie|authorization|api_key|apiKey|access_token|token|password|secret)["\x27]?\s*[:=]\s*["\x27]?)([^"\x27,\s}\]]+)',
-      caseSensitive: false,
+  static final List<({RegExp pattern, String Function(Match) replace})>
+      _sensitiveRules = <({RegExp pattern, String Function(Match) replace})>[
+    (
+      pattern: RegExp(
+        r'(["\x27]?(?:set-cookie|cookie)["\x27]?\s*[:=]\s*["\x27])([^"\x27\r\n]+)',
+        caseSensitive: false,
+      ),
+      replace: (m) => '${m.group(1)}[REDACTED]',
     ),
-    RegExp(r'Bearer\s+[A-Za-z0-9\-._~+/]+=*', caseSensitive: false),
+    (
+      pattern: RegExp(
+        r'((?:set-cookie|cookie)\s*[:=]\s*)([^\r\n]+)',
+        caseSensitive: false,
+      ),
+      replace: (m) => '${m.group(1)}[REDACTED]',
+    ),
+    (
+      pattern: RegExp(r'Bearer\s+[A-Za-z0-9\-._~+/]+=*', caseSensitive: false),
+      replace: (_) => 'Bearer [REDACTED]',
+    ),
+    (
+      pattern: RegExp(
+        r'(["\x27]?(?:security_key|securityKey|authorization|api_key|apiKey|access_token|token|password|secret)["\x27]?\s*[:=]\s*["\x27]?)([^"\x27,\s}\]]+)',
+        caseSensitive: false,
+      ),
+      replace: (m) => '${m.group(1)}[REDACTED]',
+    ),
+    (
+      pattern: RegExp(
+        r'(["\x27]?(?:uid|ownerUid|owner_uid)["\x27]?\s*[:=]\s*["\x27]?)\d+',
+        caseSensitive: false,
+      ),
+      replace: (m) => '${m.group(1)}[REDACTED]',
+    ),
+    (
+      pattern: RegExp(r'(/users?/|/uid/|user_)(\d+)', caseSensitive: false),
+      replace: (m) => '${m.group(1)}[REDACTED]',
+    ),
+    (
+      pattern: RegExp(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}'),
+      replace: (_) => '[EMAIL_REDACTED]',
+    ),
   ];
 
   List<String> get entries => List<String>.unmodifiable(_entries);
 
   static String sanitize(String input) {
     var result = input;
-    for (var i = 0; i < _sensitivePatterns.length; i++) {
-      final pattern = _sensitivePatterns[i];
-      if (i == 0) {
-        result = result.replaceAllMapped(
-          pattern,
-          (match) => '${match.group(1)}[REDACTED]',
-        );
-      } else {
-        result = result.replaceAll(pattern, 'Bearer [REDACTED]');
-      }
+    for (final rule in _sensitiveRules) {
+      result = result.replaceAllMapped(rule.pattern, rule.replace);
     }
     return result;
   }

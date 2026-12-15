@@ -127,6 +127,32 @@ class GlassConfiguration {
         floatingHeight: floatingHeight ?? this.floatingHeight,
         keepVisibleOnScroll: keepVisibleOnScroll ?? this.keepVisibleOnScroll,
       );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GlassConfiguration &&
+          runtimeType == other.runtimeType &&
+          blur == other.blur &&
+          tint == other.tint &&
+          refraction == other.refraction &&
+          highlight == other.highlight &&
+          barWidth == other.barWidth &&
+          barHeight == other.barHeight &&
+          floatingHeight == other.floatingHeight &&
+          keepVisibleOnScroll == other.keepVisibleOnScroll;
+
+  @override
+  int get hashCode => Object.hash(
+        blur,
+        tint,
+        refraction,
+        highlight,
+        barWidth,
+        barHeight,
+        floatingHeight,
+        keepVisibleOnScroll,
+      );
 }
 
 /// 会话与主题持久化
@@ -598,6 +624,7 @@ class LKStore {
     await p.remove(_medalCacheKey(cacheUid));
     await p.remove(_taskMedalCacheKey(cacheUid));
     await p.remove('welfare_home_cache_v1_$cacheUid');
+    await p.remove('home_recommend_v2_u$cacheUid');
     final accountPageCaches = p
         .getKeys()
         .where((key) =>

@@ -115,7 +115,9 @@ class ListeningSourcePicker extends StatelessWidget {
       (item) => item.$1 == value,
       orElse: () => _sources.first,
     );
-    return LayoutBuilder(builder: (context, constraints) {
+    return Opacity(
+      opacity: enabled ? 1.0 : 0.55,
+      child: LayoutBuilder(builder: (context, constraints) {
       final compactList = constraints.maxWidth < 300 ||
           MediaQuery.textScalerOf(context).scale(14) > 18;
       if (compactList) {
@@ -227,7 +229,8 @@ class ListeningSourcePicker extends StatelessWidget {
           ),
         ],
       );
-    });
+    }),
+    );
   }
 }
 

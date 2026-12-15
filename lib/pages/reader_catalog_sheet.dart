@@ -86,14 +86,17 @@ class _ReaderCatalogSheetState extends State<ReaderCatalogSheet> {
       if (!mounted) return;
       final seen =
           append ? _volumes.map((volume) => volume.volumeId).toSet() : <int>{};
+      final added =
+          pageItems.where((volume) => seen.add(volume.volumeId)).toList();
       final merged = [
         if (append) ..._volumes,
-        ...pageItems.where((volume) => seen.add(volume.volumeId)),
+        ...added,
       ];
       setState(() {
         _volumes = merged;
         _volumesPage = page;
-        _volumesHasMore = pageItems.length >= _volumePageSize;
+        _volumesHasMore =
+            pageItems.length >= _volumePageSize && (!append || added.isNotEmpty);
         _error = null;
       });
       if (widget.volumeId > 0 &&
@@ -171,14 +174,18 @@ class _ReaderCatalogSheetState extends State<ReaderCatalogSheet> {
           widget.currentChapterId > 0 &&
           !result.items
               .any((chapter) => chapter.chapterId == widget.currentChapterId);
-      // 少数响应的 chapter_no 是全书序号。若它把单章卷定位到了不存在
-      // 的后续分页，退回第一页即可找到当前章。
-      if (loadedPage > 1 &&
-          currentChapterMissing &&
-          (result.items.isEmpty || result.total <= _pageSize)) {
-        loadedPage = 1;
-        result = await LKApi.chapterPage(widget.bookId, vid, loadedPage,
+      // 少数响应的 chapter_no 是全书序号。若它把章节定位到了错误的后续分页，
+      // 退回第一页即可重新定位并避免停留在不包含当前章的分页上。
+      if (loadedPage > 1 && currentChapterMissing) {
+        final fallback = await LKApi.chapterPage(widget.bookId, vid, 1,
             pageSize: _pageSize);
+        if (result.items.isEmpty ||
+            result.total <= _pageSize ||
+            fallback.items
+                .any((chapter) => chapter.chapterId == widget.currentChapterId)) {
+          loadedPage = 1;
+          result = fallback;
+        }
       }
       if (!mounted) return;
       final loadedPages = _loadedChapterPages[vid] ?? const <int>{};
@@ -558,16 +565,32 @@ class _ReaderCatalogSheetState extends State<ReaderCatalogSheet> {
                                                 ? scheme.primary
                                                     .withValues(alpha: 0.12)
                                                 : Colors.transparent,
-                                            child: Text(c.title,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                    fontSize: 13,
-                                                    color: c.chapterId ==
-                                                            widget
-                                                                .currentChapterId
-                                                        ? scheme.primary
-                                                        : null)),
+                                              child: Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: Text(c.title,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                            fontSize: 13,
+                                                            color: c.chapterId ==
+                                                                    widget
+                                                                        .currentChapterId
+                                                                ? scheme.primary
+                                                                : null)),
+                                                  ),
+                                                  if (c.locked && !c.unlocked) ...[
+                                                    const SizedBox(width: 6),
+                                                    Icon(
+                                                      Icons.lock_outline,
+                                                      size: 15,
+                                                      color: scheme
+                                                          .onSurfaceVariant,
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
                                           ),
                                         )),
                                     if (chapterError != null)

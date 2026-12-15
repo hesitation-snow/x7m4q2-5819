@@ -1,11 +1,14 @@
 package moe.yutro.yomiru
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.view.KeyEvent
 import androidx.core.view.WindowCompat
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -25,6 +28,8 @@ class MainActivity : AudioServiceActivity() {
     private var pendingSaveResult: MethodChannel.Result? = null
     private var pendingSourceFilePath: String? = null
     private val REQUEST_CODE_SAVE_EPUB = 10091
+    @Volatile
+    private var engineActive = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -36,6 +41,7 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        engineActive = true
         super.configureFlutterEngine(flutterEngine)
         if (!flutterEngine.plugins.has(ReaderTtsPlugin::class.java)) {
             flutterEngine.plugins.add(ReaderTtsPlugin())
@@ -133,8 +139,11 @@ class MainActivity : AudioServiceActivity() {
                     try {
                         val out = resolver.openOutputStream(destUri)
                         if (out == null) {
-                            mainHandler.post {
-                                result?.error("SAVE_FAILED", "Could not open destination output stream", null)
+                            try { DocumentsContract.deleteDocument(resolver, destUri) } catch (_: Exception) {}
+                            if (engineActive) {
+                                mainHandler.post {
+                                    result?.error("SAVE_FAILED", "Could not open destination output stream", null)
+                                }
                             }
                             return@Thread
                         }
@@ -143,9 +152,14 @@ class MainActivity : AudioServiceActivity() {
                                 input.copyTo(stream)
                             }
                         }
-                        mainHandler.post { result?.success(true) }
+                        if (engineActive) {
+                            mainHandler.post { result?.success(true) }
+                        }
                     } catch (e: Exception) {
-                        mainHandler.post { result?.error("SAVE_FAILED", e.message, null) }
+                        try { DocumentsContract.deleteDocument(resolver, destUri) } catch (_: Exception) {}
+                        if (engineActive) {
+                            mainHandler.post { result?.error("SAVE_FAILED", e.message, null) }
+                        }
                     }
                 }.start()
             } else {
@@ -157,6 +171,14 @@ class MainActivity : AudioServiceActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            val audioMode = (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.mode
+            if (audioMode == AudioManager.MODE_IN_CALL ||
+                audioMode == AudioManager.MODE_IN_COMMUNICATION ||
+                audioMode == AudioManager.MODE_RINGTONE
+            ) {
+                capturedKeys.clear()
+                return super.dispatchKeyEvent(event)
+            }
             if (event.action == KeyEvent.ACTION_UP && capturedKeys.remove(code)) return true
             if (event.action == KeyEvent.ACTION_DOWN && capturedKeys.contains(code)) return true
             if (event.action == KeyEvent.ACTION_DOWN && volumePaging && hasWindowFocus()) {
@@ -191,6 +213,7 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        engineActive = false
         volumePaging = false
         capturedKeys.clear()
         readerChannel?.setMethodCallHandler(null)

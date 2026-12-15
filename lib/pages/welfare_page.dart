@@ -109,6 +109,7 @@ class _WelfarePageState extends State<WelfarePage> with WidgetsBindingObserver {
   bool _networkLoaded = false;
   String? _error;
   String _action = '';
+  bool _openingTaskTarget = false;
   final _sleepClock = DeadlineCountdown();
   int get _sleepRemainingSeconds => _sleepClock.value;
   bool _sleepCountdownExpired = false;
@@ -195,6 +196,7 @@ class _WelfarePageState extends State<WelfarePage> with WidgetsBindingObserver {
   }
 
   void _onSessionChanged() {
+    if (!mounted) return;
     _loadSerial++;
     _networkLoaded = false;
     _memoryCache.clear();
@@ -455,6 +457,7 @@ class _WelfarePageState extends State<WelfarePage> with WidgetsBindingObserver {
       );
       unawaited(_saveCache(snapshot, key, revision));
 
+      final hasFreshSleep = details[2].isNotEmpty || homeSleep.isNotEmpty;
       setState(() {
         _home = home;
         _signDetail = signDetail;
@@ -466,7 +469,9 @@ class _WelfarePageState extends State<WelfarePage> with WidgetsBindingObserver {
         _refreshing = false;
         _error = null;
       });
-      _syncSleepClockFrom(sleep);
+      if (hasFreshSleep || !_sleepCountdownExpired) {
+        _syncSleepClockFrom(sleep);
+      }
     } catch (e) {
       if (isCurrent()) {
         setState(() {
@@ -618,7 +623,9 @@ class _WelfarePageState extends State<WelfarePage> with WidgetsBindingObserver {
       }
       showLkError(context, e);
     } finally {
-      if (mounted) setState(() => _action = '');
+      if (mounted && revision == LKClient.sessionRev.value) {
+        setState(() => _action = '');
+      }
     }
   }
 
@@ -2054,6 +2061,16 @@ class _WelfarePageState extends State<WelfarePage> with WidgetsBindingObserver {
   }
 
   Future<void> _openTaskTarget(Map<String, dynamic> task) async {
+    if (_openingTaskTarget) return;
+    _openingTaskTarget = true;
+    try {
+      await _openTaskTargetImpl(task);
+    } finally {
+      _openingTaskTarget = false;
+    }
+  }
+
+  Future<void> _openTaskTargetImpl(Map<String, dynamic> task) async {
     final jumpUrl = _text(_deepField(task, const [
       'jump_url',
       'jumpUrl',
@@ -2699,7 +2716,8 @@ class _WelfarePageState extends State<WelfarePage> with WidgetsBindingObserver {
             if (days.isNotEmpty) ...[
               const SizedBox(height: 14),
               SizedBox(
-                height: 70,
+                height:
+                    MediaQuery.textScalerOf(context).scale(70).clamp(70.0, 128.0),
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: days.length,
@@ -2805,7 +2823,8 @@ class _WelfarePageState extends State<WelfarePage> with WidgetsBindingObserver {
             if (rewards.isNotEmpty) ...[
               const SizedBox(height: 12),
               SizedBox(
-                height: 70,
+                height:
+                    MediaQuery.textScalerOf(context).scale(70).clamp(70.0, 128.0),
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: rewards.length,
@@ -4146,6 +4165,7 @@ class _WelfarePageState extends State<WelfarePage> with WidgetsBindingObserver {
       if (mounted) showLkError(context, '阅读时间不足，暂时无法上报');
       return;
     }
+    final revision = LKClient.sessionRev.value;
     setState(() => _action = 'reading-report');
     try {
       final report = await LKApi.reportReadingProgress(
@@ -4194,7 +4214,9 @@ class _WelfarePageState extends State<WelfarePage> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) await _showDiagnostic('阅读报告被服务器拒绝', [_errorText(e)]);
     } finally {
-      if (mounted) setState(() => _action = '');
+      if (mounted && revision == LKClient.sessionRev.value) {
+        setState(() => _action = '');
+      }
     }
   }
 
@@ -4203,6 +4225,7 @@ class _WelfarePageState extends State<WelfarePage> with WidgetsBindingObserver {
   Future<void> _reportFifteenMinuteProbe() async {
     final snapshot = LKReadingSession.shared.snapshot();
     if (snapshot == null || _action.isNotEmpty) return;
+    final revision = LKClient.sessionRev.value;
     setState(() => _action = 'reading-probe');
     try {
       final report = await LKApi.reportReadingProgress(
@@ -4250,13 +4273,16 @@ class _WelfarePageState extends State<WelfarePage> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) await _showDiagnostic('15分钟协议测试被服务器拒绝', [_errorText(e)]);
     } finally {
-      if (mounted) setState(() => _action = '');
+      if (mounted && revision == LKClient.sessionRev.value) {
+        setState(() => _action = '');
+      }
     }
   }
 
   Future<void> _verifyShelfSync() async {
     final snapshot = LKReadingSession.shared.snapshot();
     if (snapshot == null || _action.isNotEmpty) return;
+    final revision = LKClient.sessionRev.value;
     setState(() => _action = 'shelf-sync');
     try {
       final before = await LKApi.inShelf(snapshot.bookId);
@@ -4279,7 +4305,9 @@ class _WelfarePageState extends State<WelfarePage> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) await _showDiagnostic('书架操作被服务器拒绝', [_errorText(e)]);
     } finally {
-      if (mounted) setState(() => _action = '');
+      if (mounted && revision == LKClient.sessionRev.value) {
+        setState(() => _action = '');
+      }
     }
   }
 

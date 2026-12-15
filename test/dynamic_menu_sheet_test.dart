@@ -80,7 +80,7 @@ void main() {
         expect(writes, isEmpty);
         await tester.longPress(find.text('menu fixture').first);
         await tester.pumpAndSettle();
-        final favorite = find.text('已收藏（点击取消）');
+        final favorite = find.text('已收藏');
         if (loggedIn) {
           expect(find.byIcon(Icons.check_rounded), findsNWidgets(2));
           await tester.ensureVisible(favorite);

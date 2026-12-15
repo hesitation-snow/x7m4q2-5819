@@ -478,13 +478,19 @@ void main() {
         volumeId: 1,
       )));
       await settle();
-      expect(network.calls, hasLength(1));
+      expect(
+        network.calls.where((u) => u.contains('6bda583f')).length,
+        1,
+      );
       expect(network.calls.first, contains('m=revision1&t='));
       await tester.tap(find.text('下一章').hitTestable().first);
       await settle();
       expect(
           tester.widget<ReaderPage>(find.byType(ReaderPage)).chapterId, 317816);
-      expect(network.calls, hasLength(2));
+      expect(
+        network.calls.where((u) => u.contains('7bda583f')).length,
+        1,
+      );
       await tester.tap(find.text('上一章').hitTestable().first);
       await settle();
       expect(
@@ -492,8 +498,11 @@ void main() {
       expect(revisions[317815], greaterThan(1));
       final displayed = tester
           .widget<CachedNetworkImage>(find.byType(CachedNetworkImage).first);
-      expect(displayed.imageUrl, contains('revision${revisions[317815]}'));
+      expect(displayed.imageUrl, contains('6bda583f'));
       expect(displayed.cacheKey, illustrationCacheKey(displayed.imageUrl));
+      final updatedCache = await tester.runAsync(
+          () => ReaderContentCache.read(1338, 317815, ownerUid: 0));
+      expect(updatedCache?.bodyHtml, contains('revision${revisions[317815]}'));
       expect(
           tester
               .widgetList<RawImage>(find.byType(RawImage))

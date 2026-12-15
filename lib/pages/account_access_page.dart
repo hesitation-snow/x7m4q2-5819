@@ -185,7 +185,7 @@ class _AccountAccessPageState extends State<AccountAccessPage> {
                       const SizedBox(height: 24),
                       TextFormField(
                         controller: _email,
-                        enabled: !_busy && _cooldown == 0,
+                        enabled: !_busy,
                         keyboardType: TextInputType.emailAddress,
                         textInputAction: TextInputAction.next,
                         autofillHints: const [AutofillHints.email],
@@ -200,7 +200,7 @@ class _AccountAccessPageState extends State<AccountAccessPage> {
                         final codeField = TextFormField(
                           controller: _code,
                           enabled: !_busy,
-                          keyboardType: TextInputType.number,
+                          keyboardType: TextInputType.text,
                           textInputAction: TextInputAction.next,
                           autofillHints: const [AutofillHints.oneTimeCode],
                           decoration: const InputDecoration(

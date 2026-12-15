@@ -487,10 +487,11 @@ class ListeningNow extends ChangeNotifier {
                 .catchError((_) {}),
           );
         }
+        final activeConfig = config ?? currentConfig!;
         await session.start(
           next.segments,
           accountId: currentAccount,
-          config: currentConfig!,
+          config: activeConfig,
           languageFilter: languageFilter,
           title: bookTitle,
           artist: next.title,
@@ -572,6 +573,7 @@ class ListeningNow extends ChangeNotifier {
   Future<void> _stopInternal() async {
     final session = _session;
     final release = _releaseResources;
+    final acc = accountId;
     _session = null;
     _releaseResources = null;
     _lastSavedResumeKey = null;
@@ -599,6 +601,7 @@ class ListeningNow extends ChangeNotifier {
     try {
       await release?.call();
     } catch (_) {}
+    unawaited(_clearPersistedSleepTimer(acc));
     notifyListeners();
   }
 }

@@ -54,6 +54,7 @@ class _TtsSettingsPageState extends State<TtsSettingsPage> {
   int _engineLoadSerial = 0;
   int _voiceLoadSerial = 0;
   bool _openingCustom = false;
+  bool _savingOwnPrefs = false;
 
   bool get _isAndroid => defaultTargetPlatform == TargetPlatform.android;
   bool get _isTtsSupported =>
@@ -66,16 +67,36 @@ class _TtsSettingsPageState extends State<TtsSettingsPage> {
     _ownsSystemTts = widget.systemTts == null;
     _systemTts = widget.systemTts ?? SystemTts();
     LKClient.sessionRev.addListener(_onAccountChanged);
+    ReaderTtsPreferences.revision.addListener(_onPreferencesRevision);
     unawaited(_loadAll());
   }
 
   @override
   void dispose() {
     LKClient.sessionRev.removeListener(_onAccountChanged);
+    ReaderTtsPreferences.revision.removeListener(_onPreferencesRevision);
     if (_ownsSystemTts) {
       unawaited(_systemTts.dispose());
     }
     super.dispose();
+  }
+
+  void _onPreferencesRevision() {
+    if (!mounted || _savingOwnPrefs) return;
+    unawaited(_refreshPreferencesOnly());
+  }
+
+  Future<void> _refreshPreferencesOnly() async {
+    final accountKey = ReaderTtsPreferences.currentAccountKey();
+    final loaded = await ReaderTtsPreferences.loadOrNull(accountKey);
+    if (!mounted ||
+        loaded == null ||
+        accountKey != ReaderTtsPreferences.currentAccountKey()) {
+      return;
+    }
+    setState(() {
+      _prefs = loaded;
+    });
   }
 
   void _onAccountChanged() {
@@ -163,7 +184,12 @@ class _TtsSettingsPageState extends State<TtsSettingsPage> {
 
   Future<void> _savePrefs(ReaderTtsPreferences next) async {
     setState(() => _prefs = next);
-    await ReaderTtsPreferences.save(next);
+    _savingOwnPrefs = true;
+    try {
+      await ReaderTtsPreferences.save(next);
+    } finally {
+      _savingOwnPrefs = false;
+    }
   }
 
   Future<void> _prepareSystemSpeechOptions({

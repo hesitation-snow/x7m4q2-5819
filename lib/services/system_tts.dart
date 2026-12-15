@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -323,7 +324,9 @@ class SystemTts {
         },
       ).timeout(const Duration(seconds: 45), onTimeout: () async {
         try {
-          await methodChannel.invokeMethod<void>('stop');
+          await methodChannel
+              .invokeMethod<void>('stop')
+              .timeout(const Duration(seconds: 3));
         } catch (_) {}
         throw const SystemTtsException('系统语音合成超时，请检查语音引擎及语音包。',
             code: 'SYNTHESIS_TIMEOUT');
@@ -351,7 +354,11 @@ class SystemTts {
   Future<void> pause() async {
     _ensureAlive();
     try {
-      await methodChannel.invokeMethod<dynamic>('pause');
+      await methodChannel
+          .invokeMethod<dynamic>('pause')
+          .timeout(const Duration(seconds: 3));
+    } on TimeoutException {
+      throw const SystemTtsException('暂停系统语音超时', code: 'PAUSE_TIMEOUT');
     } on PlatformException catch (error) {
       throw _friendlyNativeError(error.code);
     } on MissingPluginException {
@@ -386,7 +393,11 @@ class SystemTts {
   Future<void> stop() async {
     _ensureAlive();
     try {
-      await methodChannel.invokeMethod<void>('stop');
+      await methodChannel
+          .invokeMethod<void>('stop')
+          .timeout(const Duration(seconds: 3));
+    } on TimeoutException {
+      throw const SystemTtsException('停止系统语音超时', code: 'STOP_TIMEOUT');
     } on PlatformException catch (error) {
       throw _friendlyError(error);
     } on MissingPluginException {
@@ -516,6 +527,15 @@ class NativeSystemTtsService implements SystemTtsService {
   static int _nextUtterance = 0;
   static final Map<String, Future<void>> _queues = {};
   static final Map<String, NativeSystemTtsService> _owners = {};
+
+  @visibleForTesting
+  static void resetChannelStateForTesting([
+    String channelName = SystemTts.channelName,
+  ]) {
+    _queues.remove(channelName);
+    _owners.remove(channelName);
+    SystemTts._handlerOwners.remove(channelName);
+  }
   Object? _takeoverFailure;
   String? _activeUtterance;
   String? _acceptedUtterance;

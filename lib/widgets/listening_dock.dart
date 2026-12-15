@@ -102,9 +102,11 @@ class _ListeningDockState extends State<ListeningDock> {
                     errorWidget: (_, __, ___) => fallback,
                   );
                   if (shouldBlur) {
-                    artwork = ImageFiltered(
-                      imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                      child: artwork,
+                    artwork = RepaintBoundary(
+                      child: ImageFiltered(
+                        imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                        child: artwork,
+                      ),
                     );
                   }
                   return Padding(
@@ -168,13 +170,15 @@ class _ListeningDockState extends State<ListeningDock> {
         final sentence = session?.currentSegment?.text ?? '';
         final subtitleText = hasError
             ? '朗读失败，点击查看'
-            : sentence.isNotEmpty
-                ? sentence
-                : '正在准备语音…';
+            : (session?.isBuffering ?? false)
+                ? '正在准备语音…'
+                : sentence.isNotEmpty
+                    ? sentence
+                    : '正在准备语音…';
         final double? progress = session == null
             ? 0.0
             : session.isBuffering
-                ? (reduceMotion ? 0.25 : null)
+                ? (reduceMotion ? 0.0 : null)
                 : session.segmentCount > 0
                     ? ((session.position + 1) / session.segmentCount)
                         .clamp(0.0, 1.0)
@@ -262,8 +266,8 @@ class _ListeningDockState extends State<ListeningDock> {
                             }
                           },
                           child: SizedBox(
-                            width: 38,
-                            height: 38,
+                            width: 42,
+                            height: 42,
                             child: Icon(
                               errorBanner
                                   ? Icons.close_rounded
@@ -462,7 +466,10 @@ class ListeningMenu extends StatelessWidget {
                                 IconButton.filledTonal(
                                   tooltip: '上一段',
                                   onPressed: session.position > 0
-                                      ? () => unawaited(now.previous())
+                                      ? () {
+                                          HapticFeedback.selectionClick();
+                                          unawaited(now.previous());
+                                        }
                                       : null,
                                   icon: const Icon(Icons.skip_previous_rounded),
                                 ),
@@ -473,7 +480,10 @@ class ListeningMenu extends StatelessWidget {
                                   style: IconButton.styleFrom(
                                     minimumSize: const Size(64, 56),
                                   ),
-                                  onPressed: () => unawaited(now.toggle()),
+                                  onPressed: () {
+                                    HapticFeedback.selectionClick();
+                                    unawaited(now.toggle());
+                                  },
                                   icon: Icon(session.isPaused
                                       ? Icons.play_arrow_rounded
                                       : Icons.pause_rounded),
@@ -483,7 +493,10 @@ class ListeningMenu extends StatelessWidget {
                                   tooltip: '下一段',
                                   onPressed:
                                       session.position + 1 < session.segmentCount
-                                          ? () => unawaited(now.next())
+                                          ? () {
+                                              HapticFeedback.selectionClick();
+                                              unawaited(now.next());
+                                            }
                                           : null,
                                   icon: const Icon(Icons.skip_next_rounded),
                                 ),

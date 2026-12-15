@@ -192,7 +192,8 @@ class M3ChoiceChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return ChoiceChip(
+    final enabled = onSelected != null;
+    final chip = ChoiceChip(
       label: FittedBox(
         fit: BoxFit.scaleDown,
         child: Text(label),
@@ -211,10 +212,13 @@ class M3ChoiceChip extends StatelessWidget {
       shape: shape ?? const StadiumBorder(),
       backgroundColor: scheme.surfaceContainerHigh,
       selectedColor: scheme.secondaryContainer,
+      disabledColor: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
       labelStyle: Theme.of(context).textTheme.labelMedium?.copyWith(
-            color: selected
-                ? scheme.onSecondaryContainer
-                : scheme.onSurfaceVariant,
+            color: !enabled
+                ? scheme.onSurfaceVariant.withValues(alpha: 0.5)
+                : selected
+                    ? scheme.onSecondaryContainer
+                    : scheme.onSurfaceVariant,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
           ),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -222,5 +226,6 @@ class M3ChoiceChip extends StatelessWidget {
       visualDensity: VisualDensity.compact,
       materialTapTargetSize: MaterialTapTargetSize.padded,
     );
+    return enabled ? chip : Opacity(opacity: 0.55, child: chip);
   }
 }

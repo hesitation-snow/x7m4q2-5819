@@ -75,6 +75,7 @@ class _MessagesPageState extends State<_MessagesPageBody>
   int _activeIndex = 0;
   LKMessageSummary _summary = const LKMessageSummary();
   bool _summaryLoading = false;
+  bool _summaryRefreshQueued = false;
   bool _markingAll = false;
   int _summaryMutationSerial = 0;
 
@@ -99,20 +100,7 @@ class _MessagesPageState extends State<_MessagesPageBody>
     };
     _tabs = MotionTabController(length: _messageCategories.length, vsync: this)
       ..addListener(_handleTabChanged);
-    unawaited(_loadEmojis());
     unawaited(_loadInitial());
-  }
-
-  Future<void> _loadEmojis() async {
-    if (YomiruEmojiCatalog.urls.isNotEmpty) return;
-    try {
-      await YomiruEmojiCatalog.load();
-      if (mounted && YomiruEmojiCatalog.urls.isNotEmpty) {
-        setState(() {});
-      }
-    } catch (_) {
-      // 表情目录不可用时保留原始文本，不影响消息查看。
-    }
   }
 
   Future<void> _loadInitial() async {
@@ -154,7 +142,10 @@ class _MessagesPageState extends State<_MessagesPageBody>
   }
 
   Future<void> _loadSummary() async {
-    if (_summaryLoading) return;
+    if (_summaryLoading) {
+      _summaryRefreshQueued = true;
+      return;
+    }
     final mutationAtStart = _summaryMutationSerial;
     setState(() => _summaryLoading = true);
     try {
@@ -175,6 +166,12 @@ class _MessagesPageState extends State<_MessagesPageBody>
     } finally {
       if (mounted && _session.isCurrent) {
         setState(() => _summaryLoading = false);
+        if (_summaryRefreshQueued) {
+          _summaryRefreshQueued = false;
+          unawaited(_loadSummary());
+        }
+      } else {
+        _summaryRefreshQueued = false;
       }
     }
   }
@@ -235,13 +232,13 @@ class _MessagesPageState extends State<_MessagesPageBody>
       if (!mounted || !_session.isCurrent || request != feed.requestSerial) {
         return;
       }
-      setState(() {
-        if (loadMore) {
-          feed.loadMoreError = error;
-        } else {
-          feed.error = error;
-        }
-      });
+      if (loadMore) {
+        setState(() => feed.loadMoreError = error);
+      } else if (feed.items.isNotEmpty) {
+        showLkError(context, error);
+      } else {
+        setState(() => feed.error = error);
+      }
     } finally {
       if (mounted && _session.isCurrent && request == feed.requestSerial) {
         setState(() {
@@ -355,6 +352,8 @@ class _MessagesPageState extends State<_MessagesPageBody>
       if (!mounted || !_session.isCurrent) return;
       if (failures > 0) {
         showLkError(context, '部分私信标记失败，请重试');
+      } else if (_dmHasMore) {
+        showFloatingPrompt(context, '已标记当前已加载私信为已读');
       } else {
         showFloatingPrompt(context, '私信已全部标记为已读');
       }
@@ -479,7 +478,11 @@ class _MessagesPageState extends State<_MessagesPageBody>
                 child: Text('消息中心', overflow: TextOverflow.ellipsis)),
             if (_summary.unreadCount > 0) ...[
               const SizedBox(width: 8),
-              Badge(label: Text('${_summary.unreadCount}')),
+              Badge(
+                label: Text(
+                  _summary.unreadCount > 99 ? '99+' : '${_summary.unreadCount}',
+                ),
+              ),
             ],
           ],
         ),
@@ -518,9 +521,6 @@ class _MessagesPageState extends State<_MessagesPageBody>
       ),
       body: TabBarView(
         controller: _tabs,
-        physics: AppMotion.isDisabled(context)
-            ? const NeverScrollableScrollPhysics()
-            : null,
         children: [
           for (final category in _messageCategories)
             KeyedSubtree(
@@ -816,8 +816,9 @@ class _MessagesPageState extends State<_MessagesPageBody>
                                 const SizedBox(height: 4),
                             ],
                             if (quoteContent.isNotEmpty)
-                              Text(
-                                quoteContent,
+                              LkEmojiText(
+                                text: quoteContent,
+                                emojiUrls: const {},
                                 maxLines: 3,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -1259,6 +1260,7 @@ class _MessagesPageState extends State<_MessagesPageBody>
         onTap: () async {
           if (conversation.unread > 0) {
             setState(() {
+              _summaryMutationSerial++;
               _summary = _summary.clearDm(conversation.unread);
               _conversations = [
                 for (final c in _conversations)
@@ -1353,10 +1355,11 @@ class _MessagesPageState extends State<_MessagesPageBody>
                     Row(
                       children: [
                         Expanded(
-                          child: Text(
-                            conversation.lastMessage.isEmpty
+                          child: LkEmojiText(
+                            text: conversation.lastMessage.isEmpty
                                 ? '暂无消息内容'
                                 : conversation.lastMessage,
+                            emojiUrls: const {},
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context)

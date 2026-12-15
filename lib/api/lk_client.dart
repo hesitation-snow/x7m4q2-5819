@@ -664,6 +664,7 @@ class LKClient {
       'User-Agent': _headers['User-Agent']!,
       'Origin': _headers['Origin']!,
       'Referer': _headers['Referer']!,
+      if (Platform.isIOS) 'Connection': 'close',
     });
     req.fields['security_key'] = key;
     req.fields['scene'] = 'user_avatar';
@@ -715,6 +716,7 @@ class LKClient {
       'User-Agent': _headers['User-Agent']!,
       'Origin': _headers['Origin']!,
       'Referer': _headers['Referer']!,
+      if (Platform.isIOS) 'Connection': 'close',
     });
     req.fields['security_key'] = key;
     req.fields.addAll(fields);

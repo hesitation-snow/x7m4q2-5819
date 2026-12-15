@@ -36,6 +36,7 @@ class _SettingsPageState extends State<SettingsPage> {
   int _cacheUsageSerial = 0;
   bool _clearingCache = false;
   bool _checkingUpdate = false;
+  bool _loggingOut = false;
   Timer? _aboutPressTimer;
   bool _aboutLongPressTriggered = false;
   int? _aboutPointer;
@@ -825,26 +826,38 @@ class _SettingsPageState extends State<SettingsPage> {
                   '退出登录',
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
-                onTap: () async {
-                  final allDevices = await showLogoutScopeDialog(context);
-                  if (allDevices == null) return;
-                  try {
-                    await LKApi.logout(allDevices: allDevices);
-                  } catch (_) {
-                    if (context.mounted) {
-                      showLkError(context, '未能退出所有设备，请重试或选择“仅退出本机”');
-                    }
-                    return;
-                  }
-                  if (LKClient.shared.session.isLoggedIn) return;
-                  if (!context.mounted) return;
-                  showLkSnackBar(
-                    context,
-                    allDevices ? '已退出所有设备' : '已退出本机',
-                    tone: LkNoticeTone.success,
-                  );
-                  Navigator.pop(context);
-                },
+                onTap: _loggingOut
+                    ? null
+                    : () async {
+                        final allDevices = await showLogoutScopeDialog(context);
+                        if (allDevices == null || !mounted) return;
+                        setState(() => _loggingOut = true);
+                        try {
+                          await LKApi.logout(allDevices: allDevices);
+                        } catch (_) {
+                          if (context.mounted) {
+                            showLkError(
+                              context,
+                              allDevices
+                                  ? '未能退出所有设备，请重试或选择“仅退出本机”'
+                                  : '退出登录失败，请稍后重试',
+                            );
+                          }
+                          return;
+                        } finally {
+                          if (mounted) {
+                            setState(() => _loggingOut = false);
+                          }
+                        }
+                        if (LKClient.shared.session.isLoggedIn) return;
+                        if (!context.mounted) return;
+                        showLkSnackBar(
+                          context,
+                          allDevices ? '已退出所有设备' : '已退出本机',
+                          tone: LkNoticeTone.success,
+                        );
+                        Navigator.pop(context);
+                      },
               ),
           ]),
         ],

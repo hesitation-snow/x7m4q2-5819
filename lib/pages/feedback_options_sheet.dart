@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../services/app_motion.dart';
 import '../services/app_update_service.dart';
@@ -40,7 +41,17 @@ Future<void> showFeedbackOptions(BuildContext context) async {
           icon: Icons.description_outlined,
           title: '复制诊断日志（已脱敏）',
           onTap: () async {
-            final report = CrashLogService.instance.buildReport();
+            String? appVersion;
+            try {
+              final info = await PackageInfo.fromPlatform();
+              if (info.version.isNotEmpty) {
+                appVersion = info.buildNumber.isNotEmpty
+                    ? '${info.version}+${info.buildNumber}'
+                    : info.version;
+              }
+            } catch (_) {}
+            final report =
+                CrashLogService.instance.buildReport(appVersion: appVersion);
             await Clipboard.setData(ClipboardData(text: report));
             if (sheetContext.mounted) {
               Navigator.pop(sheetContext);

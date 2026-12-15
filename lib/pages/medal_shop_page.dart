@@ -85,6 +85,7 @@ class _MedalShopPageState extends State<_MedalShopPageBody>
   bool _loading = true;
   bool _refreshing = false;
   final Set<String> _busy = <String>{};
+  final Set<String> _confirmingKeys = <String>{};
   Set<String> _ownedMedalIds = <String>{};
   Set<String> _ownedMedalNames = <String>{};
 
@@ -635,6 +636,8 @@ class _MedalShopPageState extends State<_MedalShopPageBody>
   }
 
   Future<void> _confirmExchange(Map<String, dynamic> item) async {
+    final key = _actionBusyKey(item, isTask: false);
+    if (_busy.contains(key) || !_confirmingKeys.add(key)) return;
     final name = _text(item, const ['name', 'title', 'medal_name']);
     final price = _text(item, const [
       'price',
@@ -643,29 +646,33 @@ class _MedalShopPageState extends State<_MedalShopPageBody>
       'light_coin',
       'coin',
     ]);
-    final confirmed = await showDialog<bool>(
-      animationStyle: AppMotion.style(context),
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('确认兑换勋章'),
-        content: Text(
-          '确定要兑换“${name.isEmpty ? '未命名勋章' : name}”吗？\n'
-          '${price.isEmpty ? '' : '将消耗 $price 轻币。'}兑换成功后会直接加入你的勋章。',
+    try {
+      final confirmed = await showDialog<bool>(
+        animationStyle: AppMotion.style(context),
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('确认兑换勋章'),
+          content: Text(
+            '确定要兑换“${name.isEmpty ? '未命名勋章' : name}”吗？\n'
+            '${price.isEmpty ? '' : '将消耗 $price 轻币。'}兑换成功后会直接加入你的勋章。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('确认兑换'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('确认兑换'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true && mounted && _session.isCurrent) {
-      await _exchange(item);
+      );
+      if (confirmed == true && mounted && _session.isCurrent) {
+        await _exchange(item);
+      }
+    } finally {
+      _confirmingKeys.remove(key);
     }
   }
 

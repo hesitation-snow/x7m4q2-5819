@@ -750,6 +750,7 @@ class _FeedTabState extends State<FeedTab>
   bool _loading = true;
   bool _refreshing = false;
   bool _hasMore = true;
+  int _consecutiveAutoLoads = 0;
   String? _error;
   String? _loadMoreError;
   int _requestSerial = 0;
@@ -1017,11 +1018,13 @@ class _FeedTabState extends State<FeedTab>
     _requestSerial++;
     _recommendSerial++;
     _feedMemoryCache.clear();
+    _recommendMemoryCache.clear();
     setState(() {
       _items.clear();
       _recommendBooks = [];
       _page = 0;
       _hasMore = true;
+      _consecutiveAutoLoads = 0;
       _error = null;
       _loadMoreError = null;
       _loading = true;
@@ -1116,7 +1119,7 @@ class _FeedTabState extends State<FeedTab>
       bool forceRefresh = false,
       bool singlePage = false,
       VoidCallback? onNetworkResolved}) async {
-    if (append && (_loading || _refreshing)) return;
+    if (append && (_loading || _refreshing || !_hasMore)) return;
     final serial = append ? _requestSerial : ++_requestSerial;
     final client = LKApi.client;
     final uid = LKClient.shared.session.uid;
@@ -1174,14 +1177,27 @@ class _FeedTabState extends State<FeedTab>
       final items = append
           ? mergePagedItems(_items, result.items, keyOf: (book) => book.bookId)
           : result.items;
+      final addedNew = items.length > _items.length;
+      final nextHasMore = result.hasMore && (!append || addedNew);
+      if (append) {
+        final hideBrave = LKStore.hideBraveBooks.value;
+        final addedVisible = hideBrave
+            ? result.items.any((b) => !b.isBrave && !_items.any((e) => e.bookId == b.bookId))
+            : addedNew;
+        if (addedVisible) {
+          _consecutiveAutoLoads = 0;
+        }
+      } else {
+        _consecutiveAutoLoads = 0;
+      }
       _writeFeedMemory(
-          cacheKey, items, result.page, result.hasMore, client, uid, rev, epoch);
+          cacheKey, items, result.page, nextHasMore, client, uid, rev, epoch);
       setState(() {
         _items
           ..clear()
           ..addAll(items);
         _page = result.page;
-        _hasMore = result.hasMore;
+        _hasMore = nextHasMore;
         _error = null;
         _loadMoreError = null;
         _loading = false;
@@ -1195,7 +1211,7 @@ class _FeedTabState extends State<FeedTab>
           setState(() => _loadMoreError = e.toString());
         } else if (_items.isEmpty) {
           setState(() => _error = e.toString());
-        } else {
+        } else if (!silent) {
           _showRefreshError();
         }
       }
@@ -1277,14 +1293,34 @@ class _FeedTabState extends State<FeedTab>
     if (_loadMoreError != null) {
       return Center(
         child: TextButton.icon(
-          onPressed: () => _load(_page + 1, true),
+          onPressed: () {
+            _consecutiveAutoLoads = 0;
+            _load(_page + 1, true);
+          },
           icon: const Icon(Icons.refresh_rounded),
           label: const Text('加载失败，点击重试'),
         ),
       );
     }
+    if (!_hasMore) return const SizedBox.shrink();
+    if (_consecutiveAutoLoads >= 3) {
+      return Center(
+        child: TextButton(
+          onPressed: _loading
+              ? null
+              : () {
+                  _consecutiveAutoLoads = 0;
+                  _load(_page + 1, true);
+                },
+          child: const Text('继续加载'),
+        ),
+      );
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_loading && !_refreshing) _load(_page + 1, true);
+      if (mounted && !_loading && !_refreshing && _hasMore && _consecutiveAutoLoads < 3) {
+        _consecutiveAutoLoads++;
+        _load(_page + 1, true);
+      }
     });
     return const Padding(
       padding: EdgeInsets.all(12),
@@ -2103,9 +2139,16 @@ class _CloudHistoryTabState extends State<CloudHistoryTab> {
               style: TextStyle(color: scheme.onSurfaceVariant)),
           const SizedBox(height: 8),
           FilledButton(
-              onPressed: () => Navigator.push(context,
-                      MaterialPageRoute(builder: (_) => const LoginPage()))
-                  .then((_) => _load()),
+              onPressed: () {
+                final rev = LKClient.sessionRev.value;
+                Navigator.push(context,
+                        MaterialPageRoute(builder: (_) => const LoginPage()))
+                    .then((_) {
+                  if (mounted && rev == LKClient.sessionRev.value) {
+                    _load();
+                  }
+                });
+              },
               child: const Text('去登录')),
         ]),
       );
@@ -2150,9 +2193,19 @@ class _CloudHistoryTabState extends State<CloudHistoryTab> {
                         size: 48,
                         color: scheme.onSurfaceVariant.withValues(alpha: 0.6)),
                     const SizedBox(height: 12),
-                    Text('暂无阅读历史',
+                    Text(
+                        hideBrave && _items.isNotEmpty
+                            ? '已按设置隐藏勇者相关历史'
+                            : '暂无阅读历史',
                         style: TextStyle(
                             color: scheme.onSurfaceVariant, fontSize: 14)),
+                    if (hideBrave && _items.isNotEmpty && _hasMore) ...[
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: _loadingMore ? null : () => _load(loadMore: true),
+                        child: Text(_loadingMore ? '正在加载…' : '加载下一页'),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -2170,7 +2223,8 @@ class _CloudHistoryTabState extends State<CloudHistoryTab> {
             n.metrics.extentAfter < 240 &&
             _hasMore &&
             !_loadingMore &&
-            !_loading) {
+            !_loading &&
+            _loadMoreError == null) {
           unawaited(_load(loadMore: true));
         }
         return false;
@@ -2229,11 +2283,16 @@ class _CloudHistoryTabState extends State<CloudHistoryTab> {
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     borderRadius: BorderRadius.circular(16),
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => BookDetailPage(bookId: h.bookId)),
-                    ),
+                    onTap: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => BookDetailPage(bookId: h.bookId)),
+                      );
+                      if (mounted && LKClient.shared.session.isLoggedIn) {
+                        unawaited(_load());
+                      }
+                    },
                     child: Padding(
                       padding: const EdgeInsets.all(10),
                       child: Row(children: [
@@ -2718,9 +2777,11 @@ class _MyTabState extends State<MyTab> {
                 _row(
                     context,
                     Icons.card_giftcard_outlined,
-                    '任务中心',
-                    () => Navigator.push(context,
-                        MaterialPageRoute(builder: (_) => const WelfarePage()))),
+                    '任务中心', () async {
+                  await Navigator.push(context,
+                      MaterialPageRoute(builder: (_) => const WelfarePage()));
+                  if (mounted) unawaited(_reloadProfile());
+                }),
                 _row(context, Icons.chat_bubble_outline, '消息中心', () async {
                   await Navigator.push(context,
                       MaterialPageRoute(builder: (_) => const MessagesPage()));
@@ -2805,6 +2866,7 @@ class _MyTabState extends State<MyTab> {
         context,
         MaterialPageRoute(builder: (_) => const BraveQuizPage()),
       );
+      if (mounted) unawaited(_reloadProfile());
     }
   }
 
@@ -3024,15 +3086,18 @@ class _MyTabState extends State<MyTab> {
               _profileAction(
                 '历史',
                 profile.historyCount,
-                () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => Scaffold(
-                      appBar: AppBar(title: const Text('阅读历史')),
-                      body: const CloudHistoryTab(),
+                () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => Scaffold(
+                        appBar: AppBar(title: const Text('阅读历史')),
+                        body: const CloudHistoryTab(),
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                  if (mounted) unawaited(_reloadProfile());
+                },
               ),
             ],
           ),

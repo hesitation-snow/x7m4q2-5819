@@ -273,10 +273,6 @@ class EpubDownloadService {
   void _onSessionRevChanged() {
     final task = currentTask.value;
     if (task == null) return;
-    if (task.phase == EpubTaskPhase.canceled ||
-        task.phase == EpubTaskPhase.failed) {
-      return;
-    }
 
     final currentUid = LKClient.shared.session.uid;
     final effectiveOwner = _boundUid > 0 ? _boundUid : task.ownerUid;
@@ -286,7 +282,9 @@ class EpubDownloadService {
     final loggedOut = !LKClient.shared.session.isLoggedIn;
     if (!accountSwitched && !loggedOut) return;
 
-    if (task.phase == EpubTaskPhase.completed) {
+    if (task.phase == EpubTaskPhase.completed ||
+        task.phase == EpubTaskPhase.failed ||
+        task.phase == EpubTaskPhase.canceled) {
       final outPath = task.outputPath;
       currentTask.value = null;
       _resetImageTaskState();
@@ -294,6 +292,7 @@ class EpubDownloadService {
         unawaited(File(outPath).delete().catchError((_) => File(outPath)));
       }
       unawaited(_deleteTaskDirectory(task.bookId, ownerUid: task.ownerUid));
+      unawaited(clearAllTempFiles(includeActiveTask: true));
       return;
     }
 
@@ -341,7 +340,8 @@ class EpubDownloadService {
 
   void _handleAccountChanged(String reason) {
     final task = currentTask.value;
-    if (task == null || task.isTerminal) return;
+    if (task == null || task.isTerminal || _canceling) return;
+    _canceling = true;
     final cleanupGeneration = ++_taskGeneration;
     final packagingOutput = _activePackagingOutputPath;
     _activePackagingOutputPath = null;
@@ -379,9 +379,12 @@ class EpubDownloadService {
       }
       if (_taskGeneration == cleanupGeneration) {
         await _deleteTaskDirectory(task.bookId, ownerUid: task.ownerUid);
+        await clearAllTempFiles(includeActiveTask: true);
       }
     } finally {
-      _canceling = false;
+      if (_taskGeneration == cleanupGeneration) {
+        _canceling = false;
+      }
     }
   }
 
@@ -503,7 +506,12 @@ class EpubDownloadService {
         _launch(() => _runPackagingPhase(currentTask.value!));
       } else {
         currentTask.value = latest.copyWith(
-            phase: EpubTaskPhase.downloadingContent, statusMessage: '继续下载正文…');
+          phase: EpubTaskPhase.downloadingContent,
+          statusMessage: '继续下载正文…',
+          failedChapters: latest.failedChapters.isEmpty
+              ? null
+              : const <int, String>{},
+        );
         _launch(() => _resumeDownload(currentTask.value!));
       }
     } finally {
@@ -643,10 +651,14 @@ class EpubDownloadService {
   Future<void> confirmMetadataAndPackage({
     String? customTitle,
     String? customCoverPath,
+    bool useDefaultCover = false,
   }) async {
     if (_metadataPreparation != null) return;
     final preparation = _prepareMetadataAndPackage(
-        customTitle: customTitle, customCoverPath: customCoverPath);
+      customTitle: customTitle,
+      customCoverPath: customCoverPath,
+      useDefaultCover: useDefaultCover,
+    );
     _metadataPreparation = preparation;
     try {
       await preparation;
@@ -660,6 +672,7 @@ class EpubDownloadService {
   Future<void> _prepareMetadataAndPackage({
     String? customTitle,
     String? customCoverPath,
+    bool useDefaultCover = false,
   }) async {
     final task = currentTask.value;
     if (task == null || task.phase != EpubTaskPhase.editingMetadata) return;
@@ -675,8 +688,10 @@ class EpubDownloadService {
     // 如果指定了自定义封面路径，且不是 cover.jpg 本身，安全将其拷贝覆盖至 cover.jpg
     final targetCover = File('${taskDir.path}/cover.jpg');
     final origCover = File('${taskDir.path}/original_cover.jpg');
-    final chosenCover = customCoverPath ?? task.customCoverPath;
+    final chosenCover =
+        useDefaultCover ? null : (customCoverPath ?? task.customCoverPath);
 
+    String? persistedCoverPath;
     if (chosenCover != null &&
         chosenCover.isNotEmpty &&
         chosenCover != targetCover.path) {
@@ -687,14 +702,18 @@ class EpubDownloadService {
             await targetCover.copy(origCover.path);
           }
           await src.copy(targetCover.path);
+          persistedCoverPath = chosenCover;
         } catch (_) {}
       }
-    } else if (chosenCover == null || chosenCover == targetCover.path) {
+    } else {
       // 恢复为默认原始封面
       if (await origCover.exists()) {
         try {
           await origCover.copy(targetCover.path);
         } catch (_) {}
+      }
+      if (await targetCover.exists()) {
+        persistedCoverPath = targetCover.path;
       }
     }
 
@@ -709,7 +728,8 @@ class EpubDownloadService {
 
     final updated = task.copyWith(
       customTitle: finalTitle,
-      customCoverPath: chosenCover,
+      customCoverPath: persistedCoverPath,
+      clearCustomCoverPath: persistedCoverPath == null,
       phase: EpubTaskPhase.packaging,
       statusMessage:
           task.options.exportAsTxt ? '正在生成 TXT 文件…' : '正在生成 EPUB 文件…',
@@ -827,6 +847,73 @@ class EpubDownloadService {
     return allCollectedChapters;
   }
 
+  static bool _isValidImageHeader(
+    List<int> bytes, {
+    required String contentMime,
+  }) {
+    if (bytes.length < 4) return false;
+    // JPEG: FF D8 FF
+    if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) return true;
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47 &&
+        bytes[4] == 0x0D &&
+        bytes[5] == 0x0A &&
+        bytes[6] == 0x1A &&
+        bytes[7] == 0x0A) {
+      return true;
+    }
+    // GIF: GIF8
+    if (bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x38) {
+      return true;
+    }
+    // WebP: RIFF....WEBP
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return true;
+    }
+    // BMP: BM
+    if (bytes[0] == 0x42 && bytes[1] == 0x4D) return true;
+    // AVIF / HEIF ISO BMFF: ....ftyp
+    if (bytes.length >= 12 &&
+        bytes[4] == 0x66 &&
+        bytes[5] == 0x74 &&
+        bytes[6] == 0x79 &&
+        bytes[7] == 0x70) {
+      return true;
+    }
+    // ICO: 00 00 01 00
+    if (bytes[0] == 0x00 &&
+        bytes[1] == 0x00 &&
+        bytes[2] == 0x01 &&
+        bytes[3] == 0x00) {
+      return true;
+    }
+    // SVG XML text
+    if (contentMime == 'image/svg+xml' || contentMime.isEmpty) {
+      final head =
+          utf8.decode(bytes.take(512).toList(), allowMalformed: true).trimLeft().toLowerCase();
+      if (head.startsWith('<svg') ||
+          (head.startsWith('<?xml') && head.contains('<svg'))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// 带流式分块测速与 25s 超时的图片下载，完成后同步缓存到 YomiruIllustrationCache
   Future<bool> _downloadImageToDisk(
     String url,
@@ -849,9 +936,21 @@ class EpubDownloadService {
           return false;
         }
 
+        final rawContentType = response.headers['content-type'] ?? '';
+        final contentMime =
+            rawContentType.split(';').first.trim().toLowerCase();
+        if (contentMime.isNotEmpty &&
+            !contentMime.startsWith('image/') &&
+            contentMime != 'application/octet-stream' &&
+            contentMime != 'binary/octet-stream') {
+          await response.stream.drain<void>().catchError((_) {});
+          return false;
+        }
+
         final activeSink = tempFile.openWrite();
         sink = activeSink;
         var wroteBytes = 0;
+        final headerProbe = <int>[];
         await for (final chunk
             in response.stream.timeout(const Duration(seconds: 25))) {
           if (_isCanceledFlag || _isPausedFlag) {
@@ -859,6 +958,10 @@ class EpubDownloadService {
             sink = null;
             if (await tempFile.exists()) await tempFile.delete();
             return false;
+          }
+          if (headerProbe.length < 512) {
+            final need = 512 - headerProbe.length;
+            headerProbe.addAll(chunk.take(need));
           }
           activeSink.add(chunk);
           wroteBytes += chunk.length;
@@ -868,7 +971,8 @@ class EpubDownloadService {
         await activeSink.close();
         sink = null;
 
-        if (wroteBytes > 0) {
+        if (wroteBytes > 0 &&
+            _isValidImageHeader(headerProbe, contentMime: contentMime)) {
           if (await destFile.exists()) {
             await destFile.delete();
           }
@@ -882,6 +986,9 @@ class EpubDownloadService {
             );
           } catch (_) {}
           return true;
+        }
+        if (await tempFile.exists()) {
+          await tempFile.delete();
         }
         return false;
       });
@@ -1114,6 +1221,7 @@ class EpubDownloadService {
         currentIllustrationTotal: 0,
       );
       currentTask.value = updated;
+      await _saveTaskCheckpoint(updated);
     }
   }
 

@@ -33,6 +33,8 @@ class _BraveQuizPageState extends State<BraveQuizPage> {
   String? _error;
   int _questionIndex = 0;
   int _loadSerial = 0;
+  bool _confirmDialogOpen = false;
+  bool _discardDialogOpen = false;
 
   @override
   void initState() {
@@ -104,11 +106,16 @@ class _BraveQuizPageState extends State<BraveQuizPage> {
   }
 
   Future<void> _openLogin() async {
+    final rev = LKClient.sessionRev.value;
     await Navigator.push<bool>(
       context,
       MaterialPageRoute(builder: (_) => const LoginPage()),
     );
-    if (mounted && LKClient.shared.session.isLoggedIn) _load();
+    if (mounted &&
+        rev == LKClient.sessionRev.value &&
+        LKClient.shared.session.isLoggedIn) {
+      _load();
+    }
   }
 
   void _selectOption(LKBraveQuizQuestion question, LKBraveQuizOption option) {
@@ -137,6 +144,7 @@ class _BraveQuizPageState extends State<BraveQuizPage> {
   }
 
   Future<void> _confirmSubmit() async {
+    if (_submitting || _confirmDialogOpen) return;
     final paper = _paper;
     if (paper == null) return;
     final missing = paper.questions.indexWhere((q) => !_answers.containsKey(q));
@@ -145,25 +153,30 @@ class _BraveQuizPageState extends State<BraveQuizPage> {
       showLkError(context, '请完成全部题目后再交卷');
       return;
     }
-    final confirmed = await showDialog<bool>(
-      animationStyle: AppMotion.style(context),
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('确认交卷？'),
-        content: const Text('交卷后今日不能再次答题，请确认已完成全部题目。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('再检查一下'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('确认交卷'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) await _submit();
+    _confirmDialogOpen = true;
+    try {
+      final confirmed = await showDialog<bool>(
+        animationStyle: AppMotion.style(context),
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('确认交卷？'),
+          content: const Text('交卷后今日不能再次答题，请确认已完成全部题目。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('再检查一下'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('确认交卷'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed == true) await _submit();
+    } finally {
+      _confirmDialogOpen = false;
+    }
   }
 
   Future<void> _submit() async {
@@ -608,27 +621,32 @@ class _BraveQuizPageState extends State<BraveQuizPage> {
     return PopScope(
       canPop: !hasInProgressAnswers,
       onPopInvokedWithResult: (didPop, _) async {
-        if (didPop || _submitting) return;
-        final discard = await showDialog<bool>(
-          animationStyle: AppMotion.style(context),
-          context: context,
-          builder: (dialogCtx) => AlertDialog(
-            title: const Text('放弃当前答题？'),
-            content: const Text('已选择的答案不会被保存，确定要退出勇者考试吗？'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogCtx, false),
-                child: const Text('继续答题'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(dialogCtx, true),
-                child: const Text('退出'),
-              ),
-            ],
-          ),
-        );
-        if (discard == true && context.mounted) {
-          Navigator.of(context).pop();
+        if (didPop || _submitting || _discardDialogOpen) return;
+        _discardDialogOpen = true;
+        try {
+          final discard = await showDialog<bool>(
+            animationStyle: AppMotion.style(context),
+            context: context,
+            builder: (dialogCtx) => AlertDialog(
+              title: const Text('放弃当前答题？'),
+              content: const Text('已选择的答案不会被保存，确定要退出勇者考试吗？'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogCtx, false),
+                  child: const Text('继续答题'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogCtx, true),
+                  child: const Text('退出'),
+                ),
+              ],
+            ),
+          );
+          if (discard == true && context.mounted) {
+            Navigator.of(context).pop();
+          }
+        } finally {
+          _discardDialogOpen = false;
         }
       },
       child: Scaffold(

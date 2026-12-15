@@ -690,7 +690,7 @@ class _DynamicPageState extends State<DynamicPage> {
       borderRadius: BorderRadius.circular(8),
       onTap: _feedTab == 'mixed' ? null : () => _switchFeedTab('mixed'),
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 8, vertical: 4),
+        padding: EdgeInsets.only(right: compact ? 4 : 8, top: 4, bottom: 4),
         child: Badge(
           isLabelVisible: _unreadCount > 0,
           label: Text('$_unreadCount'),
@@ -1011,7 +1011,10 @@ class _DynamicPageState extends State<DynamicPage> {
     return NotificationListener<ScrollNotification>(
       onNotification: _onFeedScroll,
       child: MotionRefreshIndicator(
-        onRefresh: _load,
+        onRefresh: () async {
+          unawaited(_loadUnread());
+          await _load();
+        },
         child: _error != null && _items.isEmpty
             ? ScrollableStatus(
                 child: ContentStateView(
@@ -1370,6 +1373,13 @@ class _DynamicPageState extends State<DynamicPage> {
                                             Builder(builder: (context) {
                                               final scheme =
                                                   Theme.of(context).colorScheme;
+                                              final source = dynamicFeedSource(
+                                                _feedTab,
+                                                loggedIn: LKClient
+                                                    .shared.session.isLoggedIn,
+                                                mode: LKStore
+                                                    .dynamicFeedMode.value,
+                                              );
                                               final liked = _likeActions[
                                                       d.dynamicId] ??
                                                   DynamicLikeState.resolve(
@@ -1379,6 +1389,7 @@ class _DynamicPageState extends State<DynamicPage> {
                                                             .shared
                                                             .session
                                                             .isLoggedIn &&
+                                                        !source.anonymous &&
                                                         !_showingCachedFeed,
                                                   );
                                               return Row(
@@ -1606,13 +1617,19 @@ class _DynamicPageState extends State<DynamicPage> {
       return;
     }
     final index = _items.indexWhere((e) => e.dynamicId == event.dynamicId);
+    final source = dynamicFeedSource(
+      _feedTab,
+      loggedIn: LKClient.shared.session.isLoggedIn,
+      mode: LKStore.dynamicFeedMode.value,
+    );
     final currentLiked = _likeActions[event.dynamicId] ??
         (index >= 0
             ? DynamicLikeState.resolve(
                 _items[index],
                 _likeFallback,
-                authenticated:
-                    LKClient.shared.session.isLoggedIn && !_showingCachedFeed,
+                authenticated: LKClient.shared.session.isLoggedIn &&
+                    !source.anonymous &&
+                    !_showingCachedFeed,
               )
             : _likeFallback[event.dynamicId] ?? false);
     if (currentLiked == event.liked && _likeActions[event.dynamicId] == event.liked) {

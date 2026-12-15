@@ -487,20 +487,19 @@ class _BookDetailPageState extends State<BookDetailPage> {
       final pageItems = await LKApi.volumes(widget.bookId, page,
           pageSize: pageSize, forceRefresh: forceRefresh);
       if (!mounted || request != _volumesRequestSerial) return;
-      final volumes = append
-          ? (() {
-              final seen = _volumes.map((volume) => volume.volumeId).toSet();
-              return [
-                ..._volumes,
-                ...pageItems.where((volume) => seen.add(volume.volumeId)),
-              ];
-            })()
+      final existingIds = _volumes.map((volume) => volume.volumeId).toSet();
+      final appendedItems = append
+          ? pageItems
+              .where((volume) => existingIds.add(volume.volumeId))
+              .toList()
           : pageItems;
+      final volumes = append ? [..._volumes, ...appendedItems] : pageItems;
       final expectedTotal = _book?.volumeCount ?? 0;
       setState(() {
         _volumes = volumes;
         _volumesPage = page;
         _volumesHasMore = pageItems.length >= pageSize &&
+            (!append || appendedItems.isNotEmpty) &&
             (expectedTotal <= 0 || volumes.length < expectedTotal);
         if (!append) {
           final validIds = volumes.map((volume) => volume.volumeId).toSet();
@@ -552,9 +551,13 @@ class _BookDetailPageState extends State<BookDetailPage> {
         _catalogPreview.isNotEmpty) {
       return;
     }
+    final switchedVolume = _catalogPreviewVolumeId != volume.volumeId;
     final request = ++_catalogPreviewRequestSerial;
     if (mounted) {
       setState(() {
+        if (switchedVolume) {
+          _catalogPreview = const [];
+        }
         _catalogPreviewVolumeId = volume.volumeId;
         _catalogPreviewLoading = true;
         _catalogPreviewError = null;
@@ -631,21 +634,25 @@ class _BookDetailPageState extends State<BookDetailPage> {
             ? Map<String, dynamic>.from(historyRaw)
             : const <String, dynamic>{};
         final hasHistory = _bookDetailFlag(st['has_history']);
+        final previousVolumeId = _readVolumeId;
+        final nextReadVolumeId =
+            _bookDetailInt(st['last_read_volume_id'] ?? history['volume_id']);
+        final resolvedVolumeId =
+            nextReadVolumeId > 0 ? nextReadVolumeId : (_book?.defaultVolumeId ?? 0);
         setState(() {
           _inShelf = _bookDetailFlag(st['in_shelf']);
           _hasHistory = hasHistory;
           _readChapterId = _bookDetailInt(st['last_read_chapter_id'] ??
               history['chapter_id'] ??
               (hasHistory ? st['latest_chapter_id'] : null));
-          _readVolumeId =
-              _bookDetailInt(st['last_read_volume_id'] ?? history['volume_id']);
-          if (_readVolumeId <= 0) {
-            _readVolumeId = _book?.defaultVolumeId ?? 0;
-          }
+          _readVolumeId = resolvedVolumeId;
           _readChapterTitle =
               (st['last_read_chapter_title'] ?? history['chapter_title'] ?? '')
                   .toString();
         });
+        if (resolvedVolumeId != previousVolumeId && _usesPagedCatalog) {
+          unawaited(_loadCatalogPreview());
+        }
       } catch (_) {}
       return;
     }
@@ -656,14 +663,21 @@ class _BookDetailPageState extends State<BookDetailPage> {
   }
 
   bool _shelfBusy = false;
+  bool _openingReader = false;
 
   Future<void> _toggleShelf() async {
     if (_shelfBusy) return;
     final add = !_inShelf;
+    final rev = LKClient.sessionRev.value;
+    final uid = LKClient.shared.session.uid;
     setState(() => _shelfBusy = true);
     try {
       if (LKClient.shared.session.isLoggedIn) {
         await LKApi.toggleShelf(widget.bookId, add);
+        if (rev != LKClient.sessionRev.value ||
+            uid != LKClient.shared.session.uid) {
+          return;
+        }
         final book = _book;
         if (book != null) {
           await LKStore.setLocalShelf(book, add);
@@ -676,34 +690,43 @@ class _BookDetailPageState extends State<BookDetailPage> {
         }
         await LKStore.setLocalShelf(book, add);
       }
-      if (mounted) {
+      if (mounted &&
+          rev == LKClient.sessionRev.value &&
+          uid == LKClient.shared.session.uid) {
         setState(() => _inShelf = add);
         showFloatingPrompt(context, add ? '已加入书架' : '已移出书架');
       }
     } catch (e) {
-      if (mounted) showLkError(context, e);
+      if (mounted && rev == LKClient.sessionRev.value) {
+        showLkError(context, e);
+      }
     } finally {
       if (mounted) setState(() => _shelfBusy = false);
     }
   }
 
-  void _openReading() {
+  Future<void> _openReading() async {
     final b = _book;
-    if (b == null) return;
+    if (b == null || _openingReader) return;
     final chapterId = _readChapterId > 0 ? _readChapterId : b.defaultChapterId;
     final volumeId = _readVolumeId > 0 ? _readVolumeId : b.defaultVolumeId;
     if (chapterId > 0) {
-      unawaited(_pushAndRefreshLibrary(
-        MaterialPageRoute(
-            builder: (_) => ReaderPage(
-                  bookId: b.bookId,
-                  bookTitle: b.title,
-                  bookCoverUrl: b.coverUrl,
-                  chapterId: chapterId,
-                  chapterTitle: _readChapterTitle,
-                  volumeId: volumeId,
-                )),
-      ));
+      _openingReader = true;
+      try {
+        await _pushAndRefreshLibrary(
+          MaterialPageRoute(
+              builder: (_) => ReaderPage(
+                    bookId: b.bookId,
+                    bookTitle: b.title,
+                    bookCoverUrl: b.coverUrl,
+                    chapterId: chapterId,
+                    chapterTitle: _readChapterTitle,
+                    volumeId: volumeId,
+                  )),
+        );
+      } finally {
+        _openingReader = false;
+      }
       return;
     }
     if (_volumes.isNotEmpty) _openCatalog();
@@ -800,7 +823,10 @@ class _BookDetailPageState extends State<BookDetailPage> {
       _readChapterId = 0;
       _readChapterTitle = '';
       _publisherFollowBusy = false;
+      _volumeChapters.clear();
+      _volumeErrors.clear();
       _catalogPreview = const [];
+      _catalogPreviewVolumeId = 0;
       _catalogPreviewLoading = false;
       _catalogPreviewError = null;
       if (book != null) _bindPublisher(book);
@@ -1069,7 +1095,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
           runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            _miniBadge(scheme, book.isCompleted ? '完结' : '连载'),
+            _miniBadge(scheme, bookStatusLabel(book)),
             if (book.tags.any((tag) => tag.trim() == '原创'))
               _miniBadge(scheme, '原创'),
             if (book.isBrave || LKStore.isBraveBook(book.bookId))
@@ -1492,7 +1518,8 @@ class _BookDetailPageState extends State<BookDetailPage> {
   }
 
   Widget _pagedVolumeCard(LKVolume volume) {
-    final showPreview = _initialCatalogVolume?.volumeId == volume.volumeId;
+    final isTargetVolume = _initialCatalogVolume?.volumeId == volume.volumeId;
+    final showPreview = isTargetVolume && _catalogPreviewVolumeId == volume.volumeId;
     final total = _chapterTotalFor(volume);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -2005,16 +2032,35 @@ class _ChaptersPageState extends State<ChaptersPage> {
         }
       }
       if (!mounted || serial != _requestSerial) return;
-      if (_chapters.any((c) => c.chapterId == targetId)) {
+      final targetIndex = _chapters.indexWhere((c) => c.chapterId == targetId);
+      if (targetIndex >= 0) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
           final ctx = _currentChapterKey.currentContext;
-          if (ctx != null && mounted) {
+          if (ctx != null) {
             unawaited(Scrollable.ensureVisible(
               ctx,
               duration: AppMotion.duration(context, 240),
               curve: Curves.easeOutCubic,
               alignment: 0.3,
             ));
+            return;
+          }
+          if (_scroll.hasClients && _chapters.isNotEmpty) {
+            final maxScroll = _scroll.position.maxScrollExtent;
+            final frac = (targetIndex / _chapters.length).clamp(0.0, 1.0);
+            _scroll.jumpTo((maxScroll * frac).clamp(0.0, maxScroll));
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              final nextCtx = _currentChapterKey.currentContext;
+              if (nextCtx != null && mounted) {
+                unawaited(Scrollable.ensureVisible(
+                  nextCtx,
+                  duration: AppMotion.duration(context, 200),
+                  curve: Curves.easeOutCubic,
+                  alignment: 0.3,
+                ));
+              }
+            });
           }
         });
       } else {

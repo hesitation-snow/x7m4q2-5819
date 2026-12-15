@@ -1,6 +1,7 @@
 import '../reader/layout_cache.dart';
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
@@ -205,6 +206,7 @@ class ReaderPage extends StatefulWidget {
   final int volumeId;
   final bool autoStartTts;
   final String initialTtsSource;
+  final bool initialChrome;
 
   const ReaderPage(
       {super.key,
@@ -215,7 +217,8 @@ class ReaderPage extends StatefulWidget {
       required this.chapterTitle,
       required this.volumeId,
       this.autoStartTts = false,
-      this.initialTtsSource = 'online'});
+      this.initialTtsSource = 'online',
+      this.initialChrome = true});
 
   @override
   State<ReaderPage> createState() => _ReaderPageState();
@@ -253,7 +256,9 @@ class _ReaderPageState extends State<ReaderPage>
   ReaderPaginationKey? _builtPagedKey;
   double? _lastTextScale;
   int _loadSerial = 0;
-  bool _chrome = true;
+  late bool _chrome = widget.initialChrome;
+  int _pagedSeekSerial = 0;
+  int? _pendingPageTarget;
   static const _exitConfirmationDuration = Duration(seconds: 2);
   Timer? _exitConfirmationTimer;
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _exitPrompt;
@@ -1119,10 +1124,18 @@ class _ReaderPageState extends State<ReaderPage>
         }
       }
       if (aspectUpdated) {
+        final anchor =
+            !_paged && _sc.hasClients ? _captureScrollAnchor() : null;
         _scrollLayouts.clear();
         _scrollLayoutIndexKey = '';
-        _pageLayouts.clear();
-        _pagedKey = null;
+        if (anchor != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && !_paged && _sc.hasClients) {
+              unawaited(_restoreScrollAnchor(anchor,
+                  animate: false, retainAnchor: true));
+            }
+          });
+        }
       }
       if (updated && mounted) {
         setState(() {});
@@ -1551,9 +1564,9 @@ class _ReaderPageState extends State<ReaderPage>
         _applyImmersive();
         if (_observedRoute?.isCurrent != false) {
           _syncWakelock(_keepOn);
+          LKReadingSession.shared.resume();
+          _startReadingReportTimer();
         }
-        LKReadingSession.shared.resume();
-        _startReadingReportTimer();
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _syncBackgroundAdvancedChapterIfNeeded();
         });
@@ -1918,6 +1931,8 @@ class _ReaderPageState extends State<ReaderPage>
     _resetExitConfirmation();
     _syncWakelock(false);
     _syncVolumeKeys();
+    LKReadingSession.shared.pause();
+    unawaited(_reportReadingProgress(force: true));
   }
 
   @override
@@ -1926,6 +1941,10 @@ class _ReaderPageState extends State<ReaderPage>
     _syncWakelock(_keepOn);
     _syncVolumeKeys();
     _applyImmersive();
+    if (_readerForeground) {
+      LKReadingSession.shared.resume();
+      _startReadingReportTimer();
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncBackgroundAdvancedChapterIfNeeded();
     });
@@ -3055,6 +3074,7 @@ class _ReaderPageState extends State<ReaderPage>
                   volumeId: volumeId ?? _effectiveVolumeId,
                   autoStartTts: autoTts,
                   initialTtsSource: ttsSource ?? _ttsSourceMode,
+                  initialChrome: _chrome,
                 )),
       );
     } catch (_) {
@@ -3647,6 +3667,14 @@ class _ReaderPageState extends State<ReaderPage>
         _ttsSleepTimer != PlaybackSleepTimer.chapterEnd &&
         (!_readerForeground || ModalRoute.of(context)?.isCurrent == false);
     speech.onChapterCompleted = () => _advanceSpeechChapterInBackground(speech);
+    speech.onSleepTimerExpired = () {
+      if (!mounted) return;
+      if (_ttsSleepTimer != PlaybackSleepTimer.none) {
+        setState(() => _ttsSleepTimer = PlaybackSleepTimer.none);
+        _refreshTtsSheet();
+        unawaited(_saveTtsPreferences());
+      }
+    };
   }
 
   Future<bool> _advanceSpeechChapterInBackground(
@@ -3947,6 +3975,7 @@ class _ReaderPageState extends State<ReaderPage>
     session.removeListener(_onSpeechSessionChanged);
     session.canAutoAdvanceChapter = null;
     session.onChapterCompleted = null;
+    session.onSleepTimerExpired = null;
     _speechSession = null;
     final client = _activeSpeechClient;
     final config = _activeSpeechConfig;
@@ -3964,6 +3993,15 @@ class _ReaderPageState extends State<ReaderPage>
     final activeChapterTitle =
         _backgroundChapterTitle.isNotEmpty ? _backgroundChapterTitle : _title;
     final activeVolumeId = _backgroundVolumeId ?? _effectiveVolumeId;
+    // Keep only non-trivial platform cleanup when this page owns it; flatten
+    // repeated handoffs so releaseResources never chains deeper over time.
+    final releases = <Future<void> Function()>[
+      if (previousRelease != null) previousRelease,
+      () async {
+        client?.close();
+        await platform.dispose();
+      },
+    ];
     ListeningNow.instance.adopt(
       session: session,
       bookTitle: widget.bookTitle,
@@ -3984,11 +4022,11 @@ class _ReaderPageState extends State<ReaderPage>
         if (handler?.speechSessionOwnerKey == ownerKey) {
           handler?.unbindSpeechSessionControls(ownerKey);
         }
-        try {
-          await previousRelease?.call();
-        } catch (_) {}
-        client?.close();
-        await platform.dispose();
+        for (final release in releases) {
+          try {
+            await release();
+          } catch (_) {}
+        }
       },
     );
   }
@@ -4002,6 +4040,10 @@ class _ReaderPageState extends State<ReaderPage>
       await speech.stop();
     } else {
       await _ttsController.stop();
+    }
+    if (_ttsSleepTimer != PlaybackSleepTimer.none) {
+      _ttsSleepTimer = PlaybackSleepTimer.none;
+      unawaited(_saveTtsPreferences());
     }
     if (mounted) {
       setState(() {});
@@ -4033,6 +4075,7 @@ class _ReaderPageState extends State<ReaderPage>
     session?.removeListener(_onSpeechSessionChanged);
     session?.canAutoAdvanceChapter = null;
     session?.onChapterCompleted = null;
+    session?.onSleepTimerExpired = null;
     final handler = activeReaderAudioHandler;
     final ownsHandler = !_speechHandedToBackground &&
         handler?.speechSessionOwnerKey == _speechSessionOwnerKey;
@@ -4248,68 +4291,82 @@ class _ReaderPageState extends State<ReaderPage>
 
     late final SpeechAudioSynthesizer synthesizer;
     late final SpeechSynthesisConfig config;
-    if (_ttsSourceMode == 'system') {
-      if (_isAndroidPlatform) {
-        if (_ttsEngines.isEmpty) await _loadTtsEngines();
-        if (!current()) return;
-        if (_ttsEngineId != null) {
-          try {
-            await _systemTts.setEngine(_ttsEngineId!);
-          } catch (error) {
-            _ttsSessionError = error.toString();
-            if (current()) {
-              setState(() {});
-              _refreshTtsSheet();
+    CustomSsmlTts? pendingCustomClient;
+    try {
+      if (_ttsSourceMode == 'system') {
+        if (_isAndroidPlatform) {
+          if (_ttsEngines.isEmpty) await _loadTtsEngines();
+          if (!current()) return;
+          if (_ttsEngineId != null) {
+            try {
+              await _systemTts.setEngine(_ttsEngineId!);
+            } catch (error) {
+              _ttsSessionError = error.toString();
+              if (current()) {
+                setState(() {});
+                _refreshTtsSheet();
+              }
+              return;
             }
-            return;
           }
         }
+        if (_ttsVoices.isEmpty) await _loadTtsVoices();
+        if (!current()) return;
+        synthesizer = SystemFileSpeechSynthesizer(_systemTts);
+        config = systemSpeechConfig(
+          engineId: _ttsEngineId,
+          voice: _ttsPlatform.voiceId ?? 'default',
+          language: _ttsPlatform.locale ?? 'zh-CN',
+          rate: _ttsDraftRate,
+          availableVoices: _ttsVoices,
+          voiceByLanguage: _ttsVoiceByLanguage,
+        );
+        await handler.setPlaybackRate(1.0);
+      } else if (_ttsSourceMode == 'online') {
+        synthesizer = EdgeFileSpeechSynthesizer();
+        config = edgeSpeechConfig(voiceByLanguage: _edgeVoiceByLanguage);
+        await handler.setPlaybackRate(_ttsDraftRate);
+      } else {
+        final preferences = await SharedPreferences.getInstance();
+        if (!current()) return;
+        final metadataJson =
+            preferences.getString(_customTtsMetadataKey(accountKey));
+        if (metadataJson == null || metadataJson.isEmpty) {
+          if (mounted) showFloatingPrompt(context, '请先配置自定义语音接口');
+          return;
+        }
+        final metadata = decodeCustomTtsMetadata(metadataJson);
+        final savedConfig =
+            speechConfigFromCustomMetadata(metadata, rate: _ttsDraftRate);
+        config = SpeechSynthesisConfig(
+          source: 'custom',
+          voice: savedConfig.voice,
+          language: savedConfig.language,
+          rate: savedConfig.rate,
+          options: savedConfig.options,
+          fileExtension: savedConfig.fileExtension,
+        );
+        pendingCustomClient = CustomSsmlTts(
+          credentialStorageKey: _customTtsCredentialKey(accountKey),
+        );
+        synthesizer = ConfiguredCustomSpeechSynthesizer(
+          client: pendingCustomClient,
+        );
+        await handler.setPlaybackRate(1.0);
       }
-      if (_ttsVoices.isEmpty) await _loadTtsVoices();
-      if (!current()) return;
-      synthesizer = SystemFileSpeechSynthesizer(_systemTts);
-      config = systemSpeechConfig(
-        engineId: _ttsEngineId,
-        voice: _ttsPlatform.voiceId ?? 'default',
-        language: _ttsPlatform.locale ?? 'zh-CN',
-        rate: _ttsDraftRate,
-        availableVoices: _ttsVoices,
-        voiceByLanguage: _ttsVoiceByLanguage,
-      );
-      await handler.setPlaybackRate(1.0);
-    } else if (_ttsSourceMode == 'online') {
-      synthesizer = EdgeFileSpeechSynthesizer();
-      config = edgeSpeechConfig(voiceByLanguage: _edgeVoiceByLanguage);
-      await handler.setPlaybackRate(_ttsDraftRate);
-    } else {
-      final preferences = await SharedPreferences.getInstance();
-      if (!current()) return;
-      final metadataJson =
-          preferences.getString(_customTtsMetadataKey(accountKey));
-      if (metadataJson == null || metadataJson.isEmpty) {
-        if (mounted) showFloatingPrompt(context, '请先配置自定义语音接口');
+
+      if (!current()) {
+        pendingCustomClient?.close();
+        pendingCustomClient = null;
         return;
       }
-      final metadata = decodeCustomTtsMetadata(metadataJson);
-      final savedConfig =
-          speechConfigFromCustomMetadata(metadata, rate: _ttsDraftRate);
-      config = SpeechSynthesisConfig(
-        source: 'custom',
-        voice: savedConfig.voice,
-        language: savedConfig.language,
-        rate: savedConfig.rate,
-        options: savedConfig.options,
-        fileExtension: savedConfig.fileExtension,
-      );
-      final client = CustomSsmlTts(
-        credentialStorageKey: _customTtsCredentialKey(accountKey),
-      );
-      _activeSpeechClient = client;
-      synthesizer = ConfiguredCustomSpeechSynthesizer(client: client);
-      await handler.setPlaybackRate(1.0);
+      _activeSpeechClient = pendingCustomClient;
+      pendingCustomClient = null;
+    } catch (_) {
+      pendingCustomClient?.close();
+      pendingCustomClient = null;
+      rethrow;
     }
-
-    if (!current()) return;
     final speech = ReaderSpeechSession(
       handler: handler,
       synthesizer: synthesizer,
@@ -5325,6 +5382,8 @@ class _ReaderPageState extends State<ReaderPage>
       final target = _pageForAnchor(requestedAnchor);
       if (target == null) return;
       final transitionId = _positionController.beginTransition();
+      final seekSerial = ++_pagedSeekSerial;
+      _pendingPageTarget = null;
       _restoringPagedProgress = true;
       try {
         // PageView 正在挂载时最多等待数帧。进度跳转只提交真实页，不能先
@@ -5334,7 +5393,10 @@ class _ReaderPageState extends State<ReaderPage>
             attempt++) {
           await WidgetsBinding.instance.endOfFrame;
         }
-        if (!mounted || !_paged || !_pageController.hasClients) {
+        if (!mounted ||
+            !_paged ||
+            !_pageController.hasClients ||
+            transitionId != _positionController.transitionId) {
           _positionController.cancelTransition(transitionId);
           return;
         }
@@ -5350,7 +5412,9 @@ class _ReaderPageState extends State<ReaderPage>
           // 页面在动画期间关闭时无需显示错误。
         }
         await WidgetsBinding.instance.endOfFrame;
-        if (!mounted || !_paged) {
+        if (!mounted ||
+            !_paged ||
+            transitionId != _positionController.transitionId) {
           _positionController.cancelTransition(transitionId);
           return;
         }
@@ -5370,7 +5434,9 @@ class _ReaderPageState extends State<ReaderPage>
         }
         _completePositionTransition(transitionId, effectiveAnchor);
       } finally {
-        if (mounted) _restoringPagedProgress = false;
+        if (mounted && seekSerial == _pagedSeekSerial) {
+          _restoringPagedProgress = false;
+        }
       }
       return;
     }
@@ -5402,6 +5468,7 @@ class _ReaderPageState extends State<ReaderPage>
     _scrollProgressGeneration++;
     setState(() {
       _paged = paged;
+      _pendingPageTarget = null;
       _pagedKey = null;
       _pendingPositionTransitionId = paged ? transitionId : null;
       _pendingPagedAnchor = paged ? anchor : null;
@@ -5589,11 +5656,7 @@ class _ReaderPageState extends State<ReaderPage>
                               paged: _paged,
                               initialTypography: _typography,
                               fontSize: _fontSize,
-                              onFontSizePreview: (v) {
-                                setSheet(() {});
-                                _applyTypography(_typography,
-                                    persist: false, fontSize: v);
-                              },
+                              onFontSizePreview: (_) {},
                               onFontSizeChanged: (v) {
                                 setSheet(() {});
                                 _applyTypography(_typography,
@@ -6043,13 +6106,21 @@ class _ReaderPageState extends State<ReaderPage>
         if (block.aspect == null && mounted) {
           void applyAspect() {
             if (!mounted || block.aspect != null) return;
+            final anchor =
+                !_paged && _sc.hasClients ? _captureScrollAnchor() : null;
             setState(() {
               block.aspect = aspect;
               _scrollLayouts.clear();
               _scrollLayoutIndexKey = '';
-              _pageLayouts.clear();
-              _pagedKey = null;
             });
+            if (anchor != null) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && !_paged && _sc.hasClients) {
+                  unawaited(_restoreScrollAnchor(anchor,
+                      animate: false, retainAnchor: true));
+                }
+              });
+            }
           }
 
           if (synchronousCall) {
@@ -6096,7 +6167,7 @@ class _ReaderPageState extends State<ReaderPage>
                       width: double.infinity,
                       height: imageHeight,
                       child: CachedNetworkImage(
-                        fadeOutDuration: AppMotion.duration(context, 1000),
+                        fadeOutDuration: AppMotion.duration(context, 220),
                         cacheManager: YomiruIllustrationCache.manager,
                         cacheKey: YomiruIllustrationCache.keyFor(imageUrl),
                         fadeInDuration: AppMotion.duration(context, 150),
@@ -6175,7 +6246,9 @@ class _ReaderPageState extends State<ReaderPage>
     }
 
     if (block.structured?.isBlockquote == true) {
+      final outerIndent = math.max(0.0, block.indent - 14.0);
       content = Container(
+        margin: outerIndent > 0 ? EdgeInsets.only(left: outerIndent) : null,
         decoration: BoxDecoration(
           border: Border(
             left: BorderSide(
@@ -6668,7 +6741,7 @@ class _ReaderPageState extends State<ReaderPage>
               clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(borderRadius: BorderRadius.circular(8)),
               child: CachedNetworkImage(
-                fadeOutDuration: AppMotion.duration(context, 1000),
+                fadeOutDuration: AppMotion.duration(context, 220),
                 cacheManager: YomiruIllustrationCache.manager,
                 cacheKey: YomiruIllustrationCache.keyFor(imageUrl),
                 fadeInDuration: AppMotion.duration(context, 150),
@@ -6733,7 +6806,10 @@ class _ReaderPageState extends State<ReaderPage>
                 Widget textWidget = _TrackedTextSpanWidget(
                   buildSpan: (recognizers) {
                     if (isLocked) {
-                      return const TextSpan(text: '本章需要轻币解锁');
+                      return TextSpan(
+                        text: '本章需要轻币解锁',
+                        style: _bodyTextStyle,
+                      );
                     } else if (it.structured != null) {
                       return it.structured!.buildTextSpan(
                         baseStyle: _bodyTextStyle,
@@ -6782,7 +6858,12 @@ class _ReaderPageState extends State<ReaderPage>
                 }
 
                 if (it.structured?.isBlockquote == true) {
+                  final outerIndent =
+                      math.max(0.0, it.structured!.indent - 14.0);
                   textWidget = Container(
+                    margin: outerIndent > 0
+                        ? EdgeInsets.only(left: outerIndent)
+                        : null,
                     decoration: BoxDecoration(
                       border: Border(
                         left: BorderSide(
@@ -7444,19 +7525,47 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   Future<void> _turnPrev() async {
-    if (_pageIndex <= 0 || !_pageController.hasClients) return;
+    if (!_pageController.hasClients) return;
+    final current = _pendingPageTarget ?? _pageIndex;
+    final target = (current - 1).clamp(0, _pages.length - 1);
+    if (target == current) {
+      if (_chrome && mounted) {
+        setState(() => _chrome = false);
+        _applyImmersive();
+      }
+      return;
+    }
     if (_isListeningActive) {
       _pauseTtsAutoFollow(scheduleAutoResume: true);
     }
-    await AppMotion.pageTo(context, _pageController, _pageIndex - 1);
+    _pendingPageTarget = target;
+    try {
+      await AppMotion.pageTo(context, _pageController, target);
+    } finally {
+      if (_pendingPageTarget == target) _pendingPageTarget = null;
+    }
   }
 
   Future<void> _turnNext() async {
-    if (_pageIndex >= _pages.length - 1 || !_pageController.hasClients) return;
+    if (!_pageController.hasClients) return;
+    final current = _pendingPageTarget ?? _pageIndex;
+    final target = (current + 1).clamp(0, _pages.length - 1);
+    if (target == current) {
+      if (_chrome && mounted) {
+        setState(() => _chrome = false);
+        _applyImmersive();
+      }
+      return;
+    }
     if (_isListeningActive) {
       _pauseTtsAutoFollow(scheduleAutoResume: true);
     }
-    await AppMotion.pageTo(context, _pageController, _pageIndex + 1);
+    _pendingPageTarget = target;
+    try {
+      await AppMotion.pageTo(context, _pageController, target);
+    } finally {
+      if (_pendingPageTarget == target) _pendingPageTarget = null;
+    }
   }
 
   Widget _ttsResumeFollowPill(
@@ -7610,10 +7719,12 @@ class _ReaderPageState extends State<ReaderPage>
     final lockedBody = locked && _blocks.length == 1;
     final barColor = _bgColor.withValues(alpha: 0.96);
     final padTop = MediaQuery.of(context).padding.top;
-    // 未隐藏系统栏时:顶部避开状态栏、底部避开手势导航条
-    final viewTopPadding = _hideBar ? 0.0 : padTop;
-    final viewBottomPadding =
-        _hideBar ? 0.0 : MediaQuery.of(context).padding.bottom;
+    // 未隐藏系统栏时避开状态栏；隐藏状态栏时仅在刘海/灵动岛等高挖孔屏保留额外安全余量。
+    final viewTopPadding = _hideBar
+        ? math.max(0.0, MediaQuery.viewPaddingOf(context).top - 16.0)
+        : padTop;
+    // ReaderSystemUi 始终保留底部导航栏，因此底部始终避开系统导航安全区。
+    final viewBottomPadding = MediaQuery.of(context).padding.bottom;
     // System back requires confirmation; the explicit toolbar exit is direct.
     // Both paths stop timing immediately and report in the background.
     return PopScope(
@@ -7880,63 +7991,69 @@ class _ReaderPageState extends State<ReaderPage>
                   top: _chrome ? 0 : -(padTop + 100),
                   left: 0,
                   right: 0,
-                  child: RepaintBoundary(
-                    child: Container(
-                      color: barColor,
-                      child: SafeArea(
-                        bottom: false,
-                        child: Row(
-                          children: [
-                            IconButton(
-                              tooltip: '返回',
-                              icon: Icon(Icons.chevron_left_rounded,
-                                  color: _textColor),
-                              onPressed: () => unawaited(_exitReader(null)),
-                            ),
-                            Expanded(
-                              child: Text(
-                                _title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w600,
-                                    color: _textColor),
-                              ),
-                            ),
-                            if (_isTtsPlatformSupported)
-                              IconButton(
-                                tooltip: '系统朗读',
-                                icon: Icon(
-                                  Icons.record_voice_over_rounded,
-                                  size: 22,
-                                  color: _isListeningActive
-                                      ? _linkColor
-                                      : _textColor,
+                  child: IgnorePointer(
+                    ignoring: !_chrome,
+                    child: ExcludeSemantics(
+                      excluding: !_chrome,
+                      child: RepaintBoundary(
+                        child: Container(
+                          color: barColor,
+                          child: SafeArea(
+                            bottom: false,
+                            child: Row(
+                              children: [
+                                IconButton(
+                                  tooltip: '返回',
+                                  icon: Icon(Icons.chevron_left_rounded,
+                                      color: _textColor),
+                                  onPressed: () => unawaited(_exitReader(null)),
                                 ),
-                                onPressed: _showTtsSheet,
-                              ),
-                            IconButton(
-                              tooltip: '本章书签',
-                              icon: Icon(Icons.bookmark_outline_rounded,
-                                  size: 22, color: _textColor),
-                              onPressed: _showBookmarks,
+                                Expanded(
+                                  child: Text(
+                                    _title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                        color: _textColor),
+                                  ),
+                                ),
+                                if (_isTtsPlatformSupported)
+                                  IconButton(
+                                    tooltip: '系统朗读',
+                                    icon: Icon(
+                                      Icons.record_voice_over_rounded,
+                                      size: 22,
+                                      color: _isListeningActive
+                                          ? _linkColor
+                                          : _textColor,
+                                    ),
+                                    onPressed: _showTtsSheet,
+                                  ),
+                                IconButton(
+                                  tooltip: '本章书签',
+                                  icon: Icon(Icons.bookmark_outline_rounded,
+                                      size: 22, color: _textColor),
+                                  onPressed: _showBookmarks,
+                                ),
+                                IconButton(
+                                  key: _shareButtonKey,
+                                  tooltip: '分享',
+                                  icon: Icon(Icons.ios_share_rounded,
+                                      size: 22, color: _textColor),
+                                  onPressed: _share,
+                                ),
+                                IconButton(
+                                  tooltip: '本卷评论',
+                                  icon: Icon(Icons.chat_bubble_outline_rounded,
+                                      size: 22, color: _textColor),
+                                  onPressed: _openVolumeComments,
+                                ),
+                              ],
                             ),
-                            IconButton(
-                              key: _shareButtonKey,
-                              tooltip: '分享',
-                              icon: Icon(Icons.ios_share_rounded,
-                                  size: 22, color: _textColor),
-                              onPressed: _share,
-                            ),
-                            IconButton(
-                              tooltip: '本卷评论',
-                              icon: Icon(Icons.chat_bubble_outline_rounded,
-                                  size: 22, color: _textColor),
-                              onPressed: _openVolumeComments,
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
@@ -7946,79 +8063,90 @@ class _ReaderPageState extends State<ReaderPage>
                 AnimatedPositioned(
                   duration: AppMotion.duration(context, 200),
                   curve: Curves.easeOut,
-                  bottom: _chrome ? 0 : -170,
+                  bottom:
+                      _chrome ? 0 : -(MediaQuery.paddingOf(context).bottom + 220),
                   left: 0,
                   right: 0,
-                  child: RepaintBoundary(
-                    child: Container(
-                      color: barColor,
-                      child: SafeArea(
-                        top: false,
-                        bottom: false,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _readerProgressBar(),
-                            Padding(
-                              padding: EdgeInsets.fromLTRB(
-                                0,
-                                4,
-                                0,
-                                bottomBarSafePadding(context, base: 4),
-                              ),
-                              child: Row(
-                                children: [
-                                  _cornerChapterBtn(Icons.chevron_left_rounded,
-                                      '上一章', _prevId != null, () {
-                                    if (_prevId != null) {
-                                      _open(_prevId!, _prevTitle ?? '',
-                                          volumeId: _prevVolumeId);
-                                    }
-                                  }),
-                                  Expanded(
-                                    child: Wrap(
-                                      alignment: WrapAlignment.center,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        if (_locked && !_unlocked)
-                                          Padding(
-                                            padding:
-                                                const EdgeInsets.only(right: 4),
-                                            child: Icon(
-                                                Icons.lock_outline_rounded,
-                                                size: 16,
-                                                color: _textColor),
-                                          ),
-                                        IconButton(
-                                          tooltip: '阅读设置',
-                                          icon: Icon(Icons.settings_rounded,
-                                              size: 22, color: _textColor),
-                                          onPressed: _showSettings,
-                                        ),
-                                        TextButton.icon(
-                                          onPressed: _showCatalog,
-                                          icon: Icon(Icons.menu_book_rounded,
-                                              size: 18, color: _textColor),
-                                          label: Text('目录',
-                                              style: TextStyle(
-                                                  fontSize: 13,
-                                                  color: _textColor)),
-                                        ),
-                                      ],
-                                    ),
+                  child: IgnorePointer(
+                    ignoring: !_chrome,
+                    child: ExcludeSemantics(
+                      excluding: !_chrome,
+                      child: RepaintBoundary(
+                        child: Container(
+                          color: barColor,
+                          child: SafeArea(
+                            top: false,
+                            bottom: false,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _readerProgressBar(),
+                                Padding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    0,
+                                    4,
+                                    0,
+                                    bottomBarSafePadding(context, base: 4),
                                   ),
-                                  _cornerChapterBtn(Icons.chevron_right_rounded,
-                                      '下一章', _nextId != null, () {
-                                    if (_nextId != null) {
-                                      _open(_nextId!, _nextTitle ?? '',
-                                          volumeId: _nextVolumeId);
-                                    }
-                                  }),
-                                ],
-                              ),
+                                  child: Row(
+                                    children: [
+                                      _cornerChapterBtn(
+                                          Icons.chevron_left_rounded,
+                                          '上一章',
+                                          _prevId != null, () {
+                                        if (_prevId != null) {
+                                          _open(_prevId!, _prevTitle ?? '',
+                                              volumeId: _prevVolumeId);
+                                        }
+                                      }),
+                                      Expanded(
+                                        child: Wrap(
+                                          alignment: WrapAlignment.center,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          children: [
+                                            if (_locked && !_unlocked)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                    right: 4),
+                                                child: Icon(
+                                                    Icons.lock_outline_rounded,
+                                                    size: 16,
+                                                    color: _textColor),
+                                              ),
+                                            IconButton(
+                                              tooltip: '阅读设置',
+                                              icon: Icon(Icons.settings_rounded,
+                                                  size: 22, color: _textColor),
+                                              onPressed: _showSettings,
+                                            ),
+                                            TextButton.icon(
+                                              onPressed: _showCatalog,
+                                              icon: Icon(Icons.menu_book_rounded,
+                                                  size: 18, color: _textColor),
+                                              label: Text('目录',
+                                                  style: TextStyle(
+                                                      fontSize: 13,
+                                                      color: _textColor)),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      _cornerChapterBtn(
+                                          Icons.chevron_right_rounded,
+                                          '下一章',
+                                          _nextId != null, () {
+                                        if (_nextId != null) {
+                                          _open(_nextId!, _nextTitle ?? '',
+                                              volumeId: _nextVolumeId);
+                                        }
+                                      }),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     ),

@@ -35,7 +35,9 @@ void main() {
             () => Future<void>.delayed(const Duration(milliseconds: 1100)));
         LKApi.client =
             LKClient.forTesting(httpClient: MockClient((request) async {
-          requests++;
+          if (request.url.path.endsWith('/report-reading-progress')) {
+            requests++;
+          }
           await gate.future;
           return http.Response(jsonEncode({'code': 0, 'data': {}}), 200,
               headers: {'content-type': 'application/json'});

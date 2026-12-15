@@ -205,6 +205,26 @@ class SpeechAudioCache {
       if (!await temp.exists()) {
         throw StateError('Synthesizer did not create cache file');
       }
+      final length = await temp.length();
+      if (length == 0) {
+        throw StateError('Synthesizer created empty cache file');
+      }
+      if (length <= 44 && length >= 12) {
+        final header = await temp.openRead(0, 12).fold<List<int>>(
+            <int>[], (acc, chunk) => acc..addAll(chunk));
+        final isRiffWave = header.length >= 12 &&
+            header[0] == 0x52 && // R
+            header[1] == 0x49 && // I
+            header[2] == 0x46 && // F
+            header[3] == 0x46 && // F
+            header[8] == 0x57 && // W
+            header[9] == 0x41 && // A
+            header[10] == 0x56 && // V
+            header[11] == 0x45; // E
+        if (isRiffWave) {
+          throw StateError('Synthesizer created empty WAV cache file');
+        }
+      }
       await temp.rename(target.path);
     } finally {
       if (await temp.exists()) await temp.delete();
@@ -731,7 +751,26 @@ class ReaderSpeechSession extends ChangeNotifier {
   void setSegmentInterval(Duration interval) {
     _ensureAlive();
     if (interval.isNegative) throw ArgumentError.value(interval);
+    if (_gap == interval) return;
     _gap = interval;
+    if (_gapTimer?.isActive == true) {
+      _gapTimer?.cancel();
+      _gapTimer = null;
+      final nextIndex = _pendingAdvance;
+      final gen = _generation;
+      if (nextIndex != null && !_paused && !_stopped) {
+        if (_gap == Duration.zero) {
+          unawaited(seek(nextIndex, seamless: true));
+        } else {
+          _gapTimer = Timer(_gap, () {
+            if (_valid(gen) && !_paused && _pendingAdvance != null) {
+              unawaited(seek(_pendingAdvance!, seamless: true));
+            }
+          });
+        }
+      }
+    }
+    _notify();
   }
 
   void setSleepTimer(PlaybackSleepTimer mode) {

@@ -479,7 +479,7 @@ class StructuredBlock {
     final l1 = math.max(bgLuminance, colorLuminance);
     final l2 = math.min(bgLuminance, colorLuminance);
     final contrast = (l1 + 0.05) / (l2 + 0.05);
-    if (contrast >= 2.5) {
+    if (contrast >= 3.8) {
       return color;
     }
 

@@ -25,7 +25,11 @@ class _InstantPageSwipeState extends State<InstantPageSwipe> {
 
   void _down(PointerDownEvent event) {
     _pointers.add(event.pointer);
-    if (_pointers.length != 1 || event.kind != PointerDeviceKind.touch) {
+    final screenW = MediaQuery.maybeSizeOf(context)?.width;
+    if (_pointers.length != 1 ||
+        event.kind != PointerDeviceKind.touch ||
+        (screenW != null &&
+            (event.position.dx < 20.0 || event.position.dx > screenW - 20.0))) {
       _start = null;
       return;
     }

@@ -91,6 +91,7 @@ class _CommentsPageState extends State<CommentsPage> {
   final _picker = ImagePicker();
   final List<LKDynamicMedia> _pendingMedia = [];
   LKDynamicItem? _dynamicDetail;
+  int _detailMutationSerial = 0;
   String? _dynamicDetailError;
   bool _uploadingImage = false;
   bool _publishing = false;
@@ -144,6 +145,7 @@ class _CommentsPageState extends State<CommentsPage> {
       return;
     }
     final delta = event.liked ? 1 : -1;
+    _detailMutationSerial++;
     setState(() {
       _dynamicDetail = detail.copyWith(
         liked: event.liked,
@@ -336,6 +338,7 @@ class _CommentsPageState extends State<CommentsPage> {
 
   Future<void> _loadDynamicDetail() async {
     final serial = ++_dynamicDetailSerial;
+    final mutationAtStart = _detailMutationSerial;
     final session = SessionStamp();
     if (mounted && _dynamicDetailError != null) {
       setState(() => _dynamicDetailError = null);
@@ -346,7 +349,9 @@ class _CommentsPageState extends State<CommentsPage> {
         return;
       }
       setState(() {
-        _dynamicDetail = detail;
+        if (mutationAtStart == _detailMutationSerial) {
+          _dynamicDetail = detail;
+        }
         _dynamicDetailError = null;
         _selectedPollOptions
           ..clear()
@@ -408,6 +413,7 @@ class _CommentsPageState extends State<CommentsPage> {
       }
       if (!mounted || !session.isCurrent) return;
       if (_isDynamic) {
+        _detailMutationSerial++;
         if (_dynamicDetail != null) {
           setState(() {
             _dynamicDetail = _dynamicDetail!.copyWith(
@@ -432,16 +438,37 @@ class _CommentsPageState extends State<CommentsPage> {
         });
       }
       if (replyRootId > 0 && mounted) {
+        var rootIdx = -1;
         LKComment? root;
-        for (final comment in _comments) {
-          if (comment.commentId == replyRootId) {
-            root = comment;
+        for (var i = 0; i < _comments.length; i++) {
+          if (_comments[i].commentId == replyRootId) {
+            root = _comments[i];
+            rootIdx = i;
             break;
           }
         }
         if (root != null) {
-          setState(() => _expandedReplies.add(replyRootId));
-          await _loadReplies(root, reset: true);
+          final updatedRoot = LKComment(
+            commentId: root.commentId,
+            rootCommentId: root.rootCommentId,
+            replyToCommentId: root.replyToCommentId,
+            userUid: root.userUid,
+            nickname: root.nickname,
+            replyToNickname: root.replyToNickname,
+            avatar: root.avatar,
+            content: root.content,
+            time: root.time,
+            likeCount: root.likeCount,
+            liked: root.liked,
+            media: root.media,
+            replyCount: root.replyCount + 1,
+            replies: root.replies,
+          );
+          setState(() {
+            _comments[rootIdx] = updatedRoot;
+            _expandedReplies.add(replyRootId);
+          });
+          await _loadReplies(updatedRoot, reset: true);
         } else {
           await _load();
         }
@@ -546,6 +573,10 @@ class _CommentsPageState extends State<CommentsPage> {
 
   /// 点赞/取消点赞(乐观更新,失败回滚)
   Future<void> _toggleLike(dynamic c) async {
+    if (!LKClient.shared.session.isLoggedIn) {
+      showLkError(context, '请先登录');
+      return;
+    }
     if (_liking.contains(c.commentId)) return;
     final session = SessionStamp();
     final wasLiked = c.liked as bool;
@@ -574,7 +605,7 @@ class _CommentsPageState extends State<CommentsPage> {
       avatar: c.avatar,
       content: c.content,
       time: c.time,
-      likeCount: (c.likeCount as int) + (wasLiked ? -1 : 1),
+      likeCount: ((c.likeCount as int) + (wasLiked ? -1 : 1)).clamp(0, 1 << 30),
       liked: !wasLiked,
       media: c.media,
       replyCount: c.replyCount,
@@ -932,6 +963,7 @@ class _CommentsPageState extends State<CommentsPage> {
     try {
       await LKApi.toggleDynamicLike(item.dynamicId, nextLiked);
       if (!mounted || !session.isCurrent) return;
+      _detailMutationSerial++;
       setState(() {
         _dynamicDetail = item.copyWith(
           liked: nextLiked,
@@ -967,6 +999,7 @@ class _CommentsPageState extends State<CommentsPage> {
     try {
       await LKApi.toggleDynamicFavorite(item.dynamicId, nextFav);
       if (!mounted || !session.isCurrent) return;
+      _detailMutationSerial++;
       setState(() {
         _dynamicDetail = LKDynamicItem(
           dynamicId: item.dynamicId,
@@ -2046,6 +2079,8 @@ class _CommentsInputBarState extends State<_CommentsInputBar> {
     });
   }
 
+  TextSelection? _savedSelection;
+
   void _toggleEmoji() {
     if (widget.emojiGroups.isEmpty) {
       showLkError(context, '表情加载中,请稍后再试');
@@ -2056,6 +2091,9 @@ class _CommentsInputBarState extends State<_CommentsInputBar> {
     } else {
       _transitionTimer?.cancel();
       _keyboardTransitioning = false;
+      if (widget.controller.selection.isValid) {
+        _savedSelection = widget.controller.selection;
+      }
       _focus.unfocus();
       setState(() {
         _showEmoji = true;
@@ -2065,13 +2103,21 @@ class _CommentsInputBarState extends State<_CommentsInputBar> {
   }
 
   void _pickEmoji(String code) {
-    final sel = widget.controller.selection;
-    final text = widget.controller.text;
-    final start = sel.isValid ? sel.start : text.length;
-    final end = sel.isValid ? sel.end : text.length;
-    widget.controller.text = text.replaceRange(start, end, code);
-    widget.controller.selection =
-        TextSelection.collapsed(offset: start + code.length);
+    final value = widget.controller.value;
+    final rawSel = value.selection.isValid
+        ? value.selection
+        : (_savedSelection?.isValid == true ? _savedSelection! : null);
+    final sel = rawSel ?? TextSelection.collapsed(offset: value.text.length);
+    final start = sel.start.clamp(0, value.text.length);
+    final end = sel.end.clamp(start, value.text.length);
+    final nextText = value.text.replaceRange(start, end, code);
+    final nextSel = TextSelection.collapsed(offset: start + code.length);
+    _savedSelection = nextSel;
+    widget.controller.value = value.copyWith(
+      text: nextText,
+      selection: nextSel,
+      composing: TextRange.empty,
+    );
   }
 
   @override
@@ -2184,6 +2230,7 @@ class _CommentsInputBarState extends State<_CommentsInputBar> {
                             Padding(
                               padding: const EdgeInsets.only(right: 8),
                               child: Stack(
+                                clipBehavior: Clip.none,
                                 children: [
                                   ClipRRect(
                                     borderRadius: BorderRadius.circular(6),
@@ -2247,7 +2294,10 @@ class _CommentsInputBarState extends State<_CommentsInputBar> {
                   IconButton(
                     tooltip: '添加图片',
                     icon: const Icon(Icons.image_outlined),
-                    onPressed: widget.onPickImage,
+                    onPressed: widget.uploadingImage ||
+                            widget.pendingMedia.length >= 9
+                        ? null
+                        : widget.onPickImage,
                   ),
                 Expanded(
                   child: TextField(

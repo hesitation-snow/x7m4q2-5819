@@ -28,8 +28,9 @@ abstract final class LkEmojiKeyboardHeight {
     } catch (_) {}
   }
 
-  static void recordInset(double inset) {
-    if (inset > 150 && inset > _cachedHeight) {
+  static void recordInset(double inset, {double? viewportHeight}) {
+    final maxAllowed = viewportHeight != null ? viewportHeight * 0.65 : 600.0;
+    if (inset > 150 && inset < maxAllowed) {
       _cachedHeight = inset;
       _persistTimer?.cancel();
       final target = inset;
@@ -205,7 +206,8 @@ class _LkAnimatedEmojiDockState extends State<LkAnimatedEmojiDock>
     with TickerProviderStateMixin {
   late final AnimationController _heightController;
   late final AnimationController _panelController;
-  late final Animation<double> _panelOpacity;
+  late final CurvedAnimation _panelOpacity;
+  late final CurvedAnimation _panelSlideCurve;
   late final Animation<Offset> _panelSlide;
 
   double _beginHeight = 0;
@@ -222,14 +224,15 @@ class _LkAnimatedEmojiDockState extends State<LkAnimatedEmojiDock>
       curve: Curves.easeOutCubic,
       reverseCurve: Curves.easeInCubic,
     );
-    _panelSlide = Tween<Offset>(
-      begin: const Offset(0, 0.08),
-      end: Offset.zero,
-    ).animate(CurvedAnimation(
+    _panelSlideCurve = CurvedAnimation(
       parent: _panelController,
       curve: Curves.easeOutCubic,
       reverseCurve: Curves.easeInCubic,
-    ));
+    );
+    _panelSlide = Tween<Offset>(
+      begin: const Offset(0, 0.08),
+      end: Offset.zero,
+    ).animate(_panelSlideCurve);
 
     if (widget.showEmoji) {
       _jumpHeightTo(widget.panelHeight);
@@ -245,6 +248,8 @@ class _LkAnimatedEmojiDockState extends State<LkAnimatedEmojiDock>
 
   @override
   void dispose() {
+    _panelOpacity.dispose();
+    _panelSlideCurve.dispose();
     _heightController.dispose();
     _panelController.dispose();
     super.dispose();

@@ -266,6 +266,7 @@ class EpubDownloadTask {
     double? packagingProgress,
     String? customTitle,
     String? customCoverPath,
+    bool clearCustomCoverPath = false,
     List<String>? availableIllustrationPaths,
     int? illustrationDownloadedCount,
     int? currentIllustrationIndex,
@@ -292,7 +293,9 @@ class EpubDownloadTask {
         outputSizeBytes: outputSizeBytes ?? this.outputSizeBytes,
         packagingProgress: packagingProgress ?? this.packagingProgress,
         customTitle: customTitle ?? this.customTitle,
-        customCoverPath: customCoverPath ?? this.customCoverPath,
+        customCoverPath: clearCustomCoverPath
+            ? null
+            : (customCoverPath ?? this.customCoverPath),
         availableIllustrationPaths:
             availableIllustrationPaths ?? this.availableIllustrationPaths,
         illustrationDownloadedCount:

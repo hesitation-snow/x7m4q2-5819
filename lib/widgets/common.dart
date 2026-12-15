@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import '../services/app_motion.dart';
 
 import '../api/models.dart';
@@ -420,8 +421,8 @@ class _CoverImageState extends State<CoverImage> {
                 (widget.width > 52 || !widget.width.isFinite);
 
             Widget image = CachedNetworkImage(
-              fadeOutDuration: AppMotion.duration(context, 1000),
-              fadeInDuration: AppMotion.duration(context, 500),
+              fadeOutDuration: AppMotion.duration(context, 200),
+              fadeInDuration: AppMotion.duration(context, 220),
               imageUrl: targetUrl,
               width: boxWidth,
               height: boxHeight,
@@ -431,8 +432,8 @@ class _CoverImageState extends State<CoverImage> {
               errorWidget: (_, __, ___) => effectiveUrl.isNotEmpty &&
                       targetUrl != kDefaultCover
                   ? CachedNetworkImage(
-                      fadeOutDuration: AppMotion.duration(context, 1000),
-                      fadeInDuration: AppMotion.duration(context, 500),
+                      fadeOutDuration: AppMotion.duration(context, 200),
+                      fadeInDuration: AppMotion.duration(context, 220),
                       imageUrl: kDefaultCover,
                       width: boxWidth,
                       height: boxHeight,
@@ -474,31 +475,43 @@ class _CoverImageState extends State<CoverImage> {
                     image,
                     if (isBlurTarget && canShowPeek)
                       Positioned(
-                        top: widget.compactPeek ? 3.5 : 5,
-                        right: widget.compactPeek ? 3.5 : 5,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => setState(() => _revealed = !_revealed),
-                          child: Container(
-                            padding:
-                                EdgeInsets.all(widget.compactPeek ? 3 : 4.5),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.55),
-                              shape: BoxShape.circle,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.25),
-                                  blurRadius: 3,
-                                  offset: const Offset(0, 1),
+                        top: 0,
+                        right: 0,
+                        child: Semantics(
+                          button: true,
+                          toggled: _revealed,
+                          label: _revealed ? '隐藏封面' : '查看封面',
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _revealed = !_revealed);
+                            },
+                            child: Padding(
+                              padding: EdgeInsets.all(widget.compactPeek ? 5 : 6),
+                              child: Container(
+                                padding: EdgeInsets.all(
+                                    widget.compactPeek ? 3 : 4.5),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.55),
+                                  shape: BoxShape.circle,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color:
+                                          Colors.black.withValues(alpha: 0.25),
+                                      blurRadius: 3,
+                                      offset: const Offset(0, 1),
+                                    ),
+                                  ],
                                 ),
-                              ],
-                            ),
-                            child: Icon(
-                              _revealed
-                                  ? Icons.visibility_rounded
-                                  : Icons.visibility_off_rounded,
-                              color: Colors.white,
-                              size: widget.compactPeek ? 10.5 : 13,
+                                child: Icon(
+                                  _revealed
+                                      ? Icons.visibility_rounded
+                                      : Icons.visibility_off_rounded,
+                                  color: Colors.white,
+                                  size: widget.compactPeek ? 10.5 : 13,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -685,14 +698,19 @@ class BookCard extends StatelessWidget {
 
   Widget _rankBadge(ColorScheme scheme, int r) {
     final Color color;
+    final Color textColor;
     if (r == 1) {
       color = const Color(0xFFF57F17);
+      textColor = Colors.white;
     } else if (r == 2) {
       color = const Color(0xFF78909C);
+      textColor = Colors.white;
     } else if (r == 3) {
       color = const Color(0xFFBF6B4A);
+      textColor = Colors.white;
     } else {
-      color = scheme.onSurfaceVariant;
+      color = scheme.inverseSurface;
+      textColor = scheme.onInverseSurface;
     }
     return Container(
       width: 26,
@@ -710,8 +728,8 @@ class BookCard extends StatelessWidget {
       ),
       child: Text(
         '$r',
-        style: const TextStyle(
-            color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+        style: TextStyle(
+            color: textColor, fontWeight: FontWeight.bold, fontSize: 13),
       ),
     );
   }

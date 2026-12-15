@@ -32,7 +32,11 @@ class ReaderSystemUi {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     } else {
       final previous = _readers.last;
-      if (previous._hidden != null) previous.apply(previous._hidden!);
+      if (previous._hidden != null) {
+        previous.apply(previous._hidden!);
+      } else {
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      }
     }
   }
 }

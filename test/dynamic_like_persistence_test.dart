@@ -90,7 +90,7 @@ void main() {
         }),
         200));
     await tester.pumpAndSettle();
-    expect(find.text('已点赞（点击取消）'), findsOneWidget);
+    expect(find.text('已点赞'), findsOneWidget);
     expect(toggleRequests, 0);
   });
 
@@ -121,7 +121,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.longPress(find.text('timeout fixture').first);
     await tester.pump(const Duration(milliseconds: 350));
-    final label = find.text('已点赞（点击取消）');
+    final label = find.text('已点赞');
     expect(label, findsOneWidget);
     expect(
         tester
@@ -175,20 +175,20 @@ void main() {
     await tester.pumpAndSettle();
     await tester.longPress(find.text('cached fixture').first);
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('已点赞（点击取消）'), findsOneWidget);
+    expect(find.text('已点赞'), findsOneWidget);
     expect(find.textContaining('正在确认点赞状态'), findsNothing);
     expect(
         tester
             .widget<ListTile>(find
                 .ancestor(
-                    of: find.text('已点赞（点击取消）'), matching: find.byType(ListTile))
+                    of: find.text('已点赞'), matching: find.byType(ListTile))
                 .first)
             .onTap,
         isNull);
     detail.complete(http.Response('server error', 500));
     await tester.pumpAndSettle();
-    expect(find.text('已点赞（点击取消）'), findsOneWidget);
-    await tester.tap(find.text('已点赞（点击取消）'));
+    expect(find.text('已点赞'), findsOneWidget);
+    await tester.tap(find.text('已点赞'));
     await tester.pumpAndSettle();
     expect(acts, ['unlike']);
   });
@@ -274,18 +274,18 @@ void main() {
     await tester.tap(find.text('点赞此动态'));
     await tester.pumpAndSettle();
     await open();
-    expect(find.text('已点赞（点击取消）'), findsOneWidget);
+    expect(find.text('已点赞'), findsOneWidget);
     fail = true;
-    await tester.tap(find.text('已点赞（点击取消）'));
+    await tester.tap(find.text('已点赞'));
     await tester.pumpAndSettle();
     await open();
-    expect(find.text('已点赞（点击取消）'), findsOneWidget);
+    expect(find.text('已点赞'), findsOneWidget);
     await close();
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(const MaterialApp(home: DynamicPage()));
     await tester.pumpAndSettle();
     await open();
-    expect(find.text('已点赞（点击取消）'), findsOneWidget);
+    expect(find.text('已点赞'), findsOneWidget);
     await close();
     LKClient.shared.session
       ..uid = 43
@@ -305,9 +305,9 @@ void main() {
     LKClient.sessionRev.value++;
     await tester.pumpAndSettle();
     await open();
-    expect(find.text('已点赞（点击取消）'), findsOneWidget);
+    expect(find.text('已点赞'), findsOneWidget);
     fail = false;
-    await tester.tap(find.text('已点赞（点击取消）'));
+    await tester.tap(find.text('已点赞'));
     await tester.pumpAndSettle();
     await open();
     expect(find.text('点赞此动态'), findsOneWidget);

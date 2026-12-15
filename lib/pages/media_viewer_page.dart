@@ -20,12 +20,14 @@ class MediaViewerPage extends StatefulWidget {
   final String url;
   final List<String>? urls;
   final BaseCacheManager? cacheManager;
+  final int? initialIndex;
 
   const MediaViewerPage({
     super.key,
     required this.url,
     this.urls,
     this.cacheManager,
+    this.initialIndex,
   });
 
   @override
@@ -77,7 +79,9 @@ class _MediaViewerPageState extends State<MediaViewerPage>
     super.initState();
     _urls = List.unmodifiable(
         widget.urls?.isNotEmpty == true ? widget.urls! : [widget.url]);
-    _index = _urls.indexOf(widget.url).clamp(0, _urls.length - 1);
+    final fallbackIndex = _urls.indexOf(widget.url);
+    _index = (widget.initialIndex ?? (fallbackIndex >= 0 ? fallbackIndex : 0))
+        .clamp(0, _urls.length - 1);
     _pages = PageController(initialPage: _index);
     _animController = AnimationController.unbounded(vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -620,11 +624,50 @@ class _MediaViewerPageState extends State<MediaViewerPage>
     );
   }
 
+  void _animateDragReset() {
+    if (_dragOffsetY == 0) return;
+    _stopAnimation();
+    final duration = AppMotion.duration(context, 180);
+    if (duration == Duration.zero) {
+      setState(() => _dragOffsetY = 0);
+      return;
+    }
+    final start = _dragOffsetY;
+    void tick() {
+      final t = Curves.easeOutCubic.transform(
+        _animController.value.clamp(0.0, 1.0),
+      );
+      if (mounted) {
+        setState(() => _dragOffsetY = start * (1.0 - t));
+      }
+    }
+
+    _animTick = tick;
+    _animController.value = 0.0;
+    _animController.addListener(tick);
+    _animController.animateTo(1.0, duration: duration).whenComplete(() {
+      if (_animTick == tick) {
+        _animController.removeListener(tick);
+        _animTick = null;
+        if (mounted && _dragOffsetY != 0) {
+          setState(() => _dragOffsetY = 0);
+        }
+      }
+    });
+  }
+
   Future<void> _save() async {
     if (_saving) return;
     setState(() => _saving = true);
     final url = _urls[_index];
     try {
+      final hasAccess = await Gal.hasAccess(toAlbum: true);
+      if (!hasAccess && !await Gal.requestAccess(toAlbum: true)) {
+        if (mounted) {
+          showFloatingPrompt(context, '需要相册权限才能保存图片');
+        }
+        return;
+      }
       List<int>? bytes;
       if (widget.cacheManager is IllustrationCacheManager) {
         // 保存与当前大图展示共用同一请求，不能另开 http.get 绕过插画队列。
@@ -695,21 +738,17 @@ class _MediaViewerPageState extends State<MediaViewerPage>
                   ? null
                   : (details) {
                       if (_pinchSessionActive || _activePointers.length >= 2) {
-                        if (_dragOffsetY != 0) {
-                          setState(() => _dragOffsetY = 0);
-                        }
+                        if (_dragOffsetY != 0) _animateDragReset();
                         return;
                       }
                       final velocity = details.velocity.pixelsPerSecond.dy;
                       if (_dragOffsetY.abs() > 110 || velocity.abs() > 700) {
                         Navigator.pop(context);
                       } else {
-                        setState(() => _dragOffsetY = 0);
+                        _animateDragReset();
                       }
                     },
-              onVerticalDragCancel: () {
-                if (_dragOffsetY != 0) setState(() => _dragOffsetY = 0);
-              },
+              onVerticalDragCancel: _animateDragReset,
               child: Transform.translate(
                 offset: Offset(0, _dragOffsetY),
                 child: PageView.builder(

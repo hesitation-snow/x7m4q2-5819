@@ -32,6 +32,7 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
   final _titleFocusNode = FocusNode();
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
+  TextSelection? _savedBodySelection;
   final ValueNotifier<bool> _hasDraftNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<bool> _hasBodyTextNotifier = ValueNotifier<bool>(false);
   bool _composerFocused = false;
@@ -284,15 +285,23 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
 
   void _insertEmoji(String code) {
     final value = _controller.value;
-    final selection = value.selection.isValid
+    final rawSel = value.selection.isValid
         ? value.selection
-        : TextSelection.collapsed(offset: value.text.length);
+        : (_savedBodySelection?.isValid == true ? _savedBodySelection! : null);
+    final selection =
+        rawSel ?? TextSelection.collapsed(offset: value.text.length);
     final start = selection.start.clamp(0, value.text.length);
     final end = selection.end.clamp(start, value.text.length);
     final text = value.text.replaceRange(start, end, code);
+    if (text.characters.length > 2000) {
+      showFloatingPrompt(context, '正文最多 2000 字');
+      return;
+    }
+    final nextSelection = TextSelection.collapsed(offset: start + code.length);
+    _savedBodySelection = nextSelection;
     _controller.value = value.copyWith(
       text: text,
-      selection: TextSelection.collapsed(offset: start + code.length),
+      selection: nextSelection,
       composing: TextRange.empty,
     );
   }
@@ -326,6 +335,9 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
     } else {
       _transitionTimer?.cancel();
       _keyboardTransitioning = false;
+      if (_controller.selection.isValid) {
+        _savedBodySelection = _controller.selection;
+      }
       _titleFocusNode.unfocus();
       _focusNode.unfocus();
       setState(() {
@@ -335,15 +347,30 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
   }
 
   Future<void> _pickImage() async {
-    if (_uploading || _media.length >= 9) return;
+    if (_uploading || _publishing || _media.length >= 9) return;
     final session = SessionStamp();
     _hideEmojiPanel();
     final remaining = 9 - _media.length;
-    final files = await _picker.pickMultiImage(
-      imageQuality: 88,
-      maxWidth: 2048,
-      limit: remaining > 1 ? remaining : null,
-    );
+    List<XFile> files;
+    try {
+      if (remaining == 1) {
+        final single = await _picker.pickImage(
+          source: ImageSource.gallery,
+          imageQuality: 88,
+          maxWidth: 2048,
+        );
+        files = single == null ? const [] : [single];
+      } else {
+        files = await _picker.pickMultiImage(
+          imageQuality: 88,
+          maxWidth: 2048,
+          limit: remaining,
+        );
+      }
+    } catch (e) {
+      if (mounted && session.isCurrent) showLkError(context, '无法读取相册：$e');
+      return;
+    }
     if (files.isEmpty || !mounted || !session.isCurrent) return;
     setState(() => _uploading = true);
     try {
@@ -372,12 +399,13 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
       return;
     }
     final session = SessionStamp();
+    final mediaSnapshot = List<LKDynamicMedia>.of(_media);
     setState(() => _publishing = true);
     try {
       final topic = _selectedTopic;
       await LKApi.publishShortDynamic(
         content,
-        media: _media,
+        media: mediaSnapshot,
         topic: topic,
         title: _titleController.text.trim(),
       );
@@ -699,10 +727,12 @@ class _DynamicPublishPageState extends State<DynamicPublishPage> {
                           shape: const CircleBorder(),
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
-                            onTap: () {
-                              setState(() => _media.removeAt(entry.key));
-                              _syncDraftNotifiers();
-                            },
+                            onTap: (_uploading || _publishing)
+                                ? null
+                                : () {
+                                    setState(() => _media.removeAt(entry.key));
+                                    _syncDraftNotifiers();
+                                  },
                             child: const Padding(
                               padding: EdgeInsets.all(4),
                               child: Icon(

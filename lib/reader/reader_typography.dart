@@ -316,4 +316,44 @@ class ReaderTypography {
       ),
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ReaderTypography &&
+          runtimeType == other.runtimeType &&
+          lineHeight == other.lineHeight &&
+          paragraphSpacing == other.paragraphSpacing &&
+          letterSpacing == other.letterSpacing &&
+          wordSpacing == other.wordSpacing &&
+          firstLineIndentChars == other.firstLineIndentChars &&
+          justify == other.justify &&
+          weight == other.weight &&
+          autoMargin == other.autoMargin &&
+          marginHorizontal == other.marginHorizontal &&
+          customMargins == other.customMargins &&
+          marginTop == other.marginTop &&
+          marginBottom == other.marginBottom &&
+          marginLeft == other.marginLeft &&
+          marginRight == other.marginRight &&
+          columnMode == other.columnMode;
+
+  @override
+  int get hashCode => Object.hash(
+        lineHeight,
+        paragraphSpacing,
+        letterSpacing,
+        wordSpacing,
+        firstLineIndentChars,
+        justify,
+        weight,
+        autoMargin,
+        marginHorizontal,
+        customMargins,
+        marginTop,
+        marginBottom,
+        marginLeft,
+        marginRight,
+        columnMode,
+      );
 }

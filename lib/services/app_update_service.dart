@@ -203,7 +203,13 @@ class YomiruUpdateService {
 
   static Future<void> openExternal(BuildContext context, String url) async {
     try {
-      final uri = Uri.parse(url);
+      final uri = Uri.tryParse(url.trim());
+      if (uri == null ||
+          uri.scheme.toLowerCase() != 'https' ||
+          uri.host.isEmpty) {
+        if (context.mounted) _showOpenError(context);
+        return;
+      }
       final opened = await launchUrl(
         uri,
         mode: LaunchMode.externalApplication,

@@ -111,6 +111,7 @@ class _UserProfilePageState extends State<UserProfilePage>
   }
 
   void _onSessionChanged() {
+    if (!mounted) return;
     _dynamicLoadSerial++;
     _bookshelfLoadSerial++;
     _likePending.clear();
@@ -290,6 +291,7 @@ class _UserProfilePageState extends State<UserProfilePage>
           context, result.items.map((item) => item.avatar));
       setState(() {
         if (!append) {
+          _likeOverrides.clear();
           _dynamics
             ..clear()
             ..addAll(result.items);
@@ -398,9 +400,10 @@ class _UserProfilePageState extends State<UserProfilePage>
   }
 
   bool _signatureExpanded = false;
+  bool _followConfirmOpen = false;
 
   Future<void> _toggleFollow() async {
-    if (_followBusy) return;
+    if (_followBusy || _followConfirmOpen) return;
     if (!LKClient.shared.session.isLoggedIn) {
       showLkSnackBar(
         context,
@@ -420,8 +423,14 @@ class _UserProfilePageState extends State<UserProfilePage>
     final targetUid = profile.uid > 0 ? profile.uid : widget.uid;
     final follow = !_followed;
     if (!follow) {
-      final confirmed =
-          await confirmUnfollowUser(context, nickname: profile.nickname);
+      _followConfirmOpen = true;
+      bool confirmed = false;
+      try {
+        confirmed =
+            await confirmUnfollowUser(context, nickname: profile.nickname);
+      } finally {
+        _followConfirmOpen = false;
+      }
       if (!confirmed || !mounted) return;
     }
     final revision = LKClient.sessionRev.value;

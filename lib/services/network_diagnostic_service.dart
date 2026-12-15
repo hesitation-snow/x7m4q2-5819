@@ -181,7 +181,13 @@ class NetworkDiagnosticService {
     const url = 'https://www.baidu.com/';
     final sw = Stopwatch()..start();
     try {
-      final res = await _client.get(Uri.parse(url)).timeout(defaultTimeout);
+      final res = await _client.get(
+        Uri.parse(url),
+        headers: {
+          'User-Agent': LKClient.publicReadOnlyHeaders()['User-Agent'] ??
+              'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 LKFlutter',
+        },
+      ).timeout(defaultTimeout);
       sw.stop();
       if (res.statusCode >= 200 && res.statusCode < 400) {
         return DiagnosticResultItem(
@@ -222,7 +228,13 @@ class NetworkDiagnosticService {
     const url = 'https://www.google.com/generate_204';
     final sw = Stopwatch()..start();
     try {
-      final res = await _client.get(Uri.parse(url)).timeout(defaultTimeout);
+      final res = await _client.get(
+        Uri.parse(url),
+        headers: {
+          'User-Agent': LKClient.publicReadOnlyHeaders()['User-Agent'] ??
+              'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 LKFlutter',
+        },
+      ).timeout(defaultTimeout);
       sw.stop();
       if (res.statusCode == 204) {
         return DiagnosticResultItem(
@@ -302,7 +314,13 @@ class NetworkDiagnosticService {
     const url = 'https://www.lightnovel.fun/';
     final sw = Stopwatch()..start();
     try {
-      final res = await _client.get(Uri.parse(url)).timeout(defaultTimeout);
+      final res = await _client.get(
+        Uri.parse(url),
+        headers: {
+          'User-Agent': LKClient.publicReadOnlyHeaders()['User-Agent'] ??
+              'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 LKFlutter',
+        },
+      ).timeout(defaultTimeout);
       sw.stop();
       final challenge = _isChallenge(res);
       final ok = !challenge && res.statusCode >= 200 && res.statusCode < 400;

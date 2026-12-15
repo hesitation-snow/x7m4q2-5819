@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../reader/indicator_position.dart';
 import '../services/app_motion.dart';
 import 'm3_controls.dart';
@@ -148,8 +149,10 @@ class _IndicatorEditOverlayState extends State<IndicatorEditOverlay> {
   // 当前微调选择的目标：0 = 顶部, 1 = 底部
   int _selectedTarget = 0;
   double? _rawTitleDragAlign;
+  double? _lastSnappedAlign;
 
   void _stepDistance(int delta) {
+    HapticFeedback.selectionClick();
     final current = widget.position;
     if (_selectedTarget == 0) {
       final next = (current.top + delta).clamp(0.0, 96.0);
@@ -161,12 +164,14 @@ class _IndicatorEditOverlayState extends State<IndicatorEditOverlay> {
   }
 
   void _stepSide(int delta) {
+    HapticFeedback.selectionClick();
     final current = widget.position;
     final next = (current.side + delta).clamp(0.0, 96.0);
     widget.onChanged(current.copyWith(side: next));
   }
 
   void _stepFontSize(int delta) {
+    HapticFeedback.selectionClick();
     final current = widget.position;
     if (_selectedTarget == 0) {
       final next = (current.topFontSize + delta).clamp(8.0, 20.0);
@@ -178,6 +183,7 @@ class _IndicatorEditOverlayState extends State<IndicatorEditOverlay> {
   }
 
   void _setAlignment(double align) {
+    HapticFeedback.selectionClick();
     widget.onChanged(widget.position.copyWith(titleAlignment: align));
   }
 
@@ -221,7 +227,8 @@ class _IndicatorEditOverlayState extends State<IndicatorEditOverlay> {
             bottom: safe.bottom,
             left: 0,
             right: 0,
-            child: _safeBoundaryLine('系统安全区底部 (手势横条)', scheme),
+            child: _safeBoundaryLine('系统安全区底部 (手势横条)', scheme,
+                labelAbove: true),
           ),
 
           // 3. 顶部指示器（标题），支持直接上下/左右拖拽
@@ -235,6 +242,7 @@ class _IndicatorEditOverlayState extends State<IndicatorEditOverlay> {
               onPanStart: (_) {
                 setState(() => _selectedTarget = 0);
                 _rawTitleDragAlign = position.titleAlignment;
+                _lastSnappedAlign = null;
               },
               onPanUpdate: (details) {
                 if (_selectedTarget != 0) {
@@ -248,18 +256,32 @@ class _IndicatorEditOverlayState extends State<IndicatorEditOverlay> {
                     .clamp(-1.0, 1.0);
                 _rawTitleDragAlign = rawAlign;
                 var snappedAlign = rawAlign;
+                double? snapTarget;
                 if (snappedAlign.abs() < 0.12) {
                   snappedAlign = 0.0;
+                  snapTarget = 0.0;
                 } else if (snappedAlign < -0.85) {
                   snappedAlign = -1.0;
+                  snapTarget = -1.0;
                 } else if (snappedAlign > 0.85) {
                   snappedAlign = 1.0;
+                  snapTarget = 1.0;
                 }
+                if (snapTarget != null && snapTarget != _lastSnappedAlign) {
+                  HapticFeedback.selectionClick();
+                }
+                _lastSnappedAlign = snapTarget;
                 widget.onChanged(position.copyWith(
                     top: newTop, titleAlignment: snappedAlign));
               },
-              onPanEnd: (_) => _rawTitleDragAlign = null,
-              onPanCancel: () => _rawTitleDragAlign = null,
+              onPanEnd: (_) {
+                _rawTitleDragAlign = null;
+                _lastSnappedAlign = null;
+              },
+              onPanCancel: () {
+                _rawTitleDragAlign = null;
+                _lastSnappedAlign = null;
+              },
               child: Align(
                 alignment: Alignment(
                   IndicatorPosition.bounded(position.titleAlignment, 1, -1),
@@ -307,19 +329,36 @@ class _IndicatorEditOverlayState extends State<IndicatorEditOverlay> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    if (widget.deviceStatus != null)
-                      DefaultTextStyle.merge(
-                        style: TextStyle(fontSize: position.bottomFontSize),
-                        child: widget.deviceStatus!,
-                      )
-                    else
-                      Text('12:34',
-                          style: TextStyle(
-                              fontSize: position.bottomFontSize,
-                              color: scheme.primary)),
-                    DefaultTextStyle.merge(
-                      style: TextStyle(fontSize: position.bottomFontSize),
-                      child: widget.progress,
+                    Flexible(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: widget.deviceStatus != null
+                              ? DefaultTextStyle.merge(
+                                  style: TextStyle(
+                                      fontSize: position.bottomFontSize),
+                                  child: widget.deviceStatus!,
+                                )
+                              : Text('12:34',
+                                  style: TextStyle(
+                                      fontSize: position.bottomFontSize,
+                                      color: scheme.primary)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: DefaultTextStyle.merge(
+                            style: TextStyle(fontSize: position.bottomFontSize),
+                            child: widget.progress,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -345,25 +384,34 @@ class _IndicatorEditOverlayState extends State<IndicatorEditOverlay> {
     );
   }
 
-  Widget _safeBoundaryLine(String label, ColorScheme scheme) {
-    return IgnorePointer(
+  Widget _safeBoundaryLine(String label, ColorScheme scheme,
+      {bool labelAbove = false}) {
+    final line = Container(
+      height: 1,
+      color: scheme.error.withValues(alpha: 0.4),
+    );
+    final badge = Align(
+      alignment: Alignment.centerRight,
       child: Container(
-        height: 1,
-        color: scheme.error.withValues(alpha: 0.4),
-        child: Align(
-          alignment: Alignment.centerRight,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-            decoration: BoxDecoration(
-              color: scheme.errorContainer,
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(fontSize: 9, color: scheme.onErrorContainer),
-            ),
-          ),
+        margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: scheme.errorContainer,
+          borderRadius: BorderRadius.circular(4),
         ),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 9, color: scheme.onErrorContainer),
+        ),
+      ),
+    );
+    return IgnorePointer(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: labelAbove ? [badge, line] : [line, badge],
       ),
     );
   }

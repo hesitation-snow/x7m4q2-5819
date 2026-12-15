@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../reader/reader_typography.dart';
 import '../services/slider_haptics.dart';
 import 'reader_settings_section.dart';
@@ -54,6 +55,9 @@ class ReaderTypographySheetState extends State<ReaderTypographySheet> {
   @override
   void didUpdateWidget(ReaderTypographySheet oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.initialTypography != oldWidget.initialTypography) {
+      _current = widget.initialTypography;
+    }
     if (widget.fontSize != oldWidget.fontSize) {
       _fontSize = widget.fontSize;
     }
@@ -126,9 +130,11 @@ class ReaderTypographySheetState extends State<ReaderTypographySheet> {
                               label: ReaderFontWeight.values[i].label,
                               selected:
                                   _current.weight == ReaderFontWeight.values[i],
-                              onSelected: (_) => _commitChange(
-                                  _current.copyWith(
-                                      weight: ReaderFontWeight.values[i])),
+                              onSelected: (_) {
+                                HapticFeedback.selectionClick();
+                                _commitChange(_current.copyWith(
+                                    weight: ReaderFontWeight.values[i]));
+                              },
                             ),
                           ),
                         ],
@@ -296,7 +302,9 @@ class ReaderTypographySheetState extends State<ReaderTypographySheet> {
                                           .$1,
                                   onSelected: !widget.paged
                                       ? null
-                                      : (_) => _commitChange(_current.copyWith(
+                                      : (_) {
+                                          HapticFeedback.selectionClick();
+                                          _commitChange(_current.copyWith(
                                               columnMode: [
                                             (ReaderColumnMode.auto, '自动'),
                                             (ReaderColumnMode.single, '单栏'),
@@ -305,7 +313,8 @@ class ReaderTypographySheetState extends State<ReaderTypographySheet> {
                                               '双栏'
                                             ),
                                           ][i]
-                                                  .$1)),
+                                                  .$1));
+                                        },
                                 ),
                               ),
                             ],
@@ -541,54 +550,80 @@ class ReaderTypographySheetState extends State<ReaderTypographySheet> {
         children: [
           LayoutBuilder(
             builder: (context, constraints) {
-              final leftItems = Row(
-                mainAxisSize: MainAxisSize.min,
+              final leftItems = Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 4,
                 children: [
-                  Icon(Icons.visibility_outlined,
-                      size: 16, color: widget.textColor.withValues(alpha: 0.7)),
-                  const SizedBox(width: 6),
-                  Text('排版预览',
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                          color: widget.textColor.withValues(alpha: 0.7))),
-                  if (widget.onPickTextColor != null) ...[
-                    const SizedBox(width: 14),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: widget.onPickTextColor,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 4, vertical: 2),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 10,
-                              height: 10,
-                              decoration: BoxDecoration(
-                                color: widget.textColor,
-                                shape: BoxShape.circle,
-                              ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.visibility_outlined,
+                          size: 16,
+                          color: widget.textColor.withValues(alpha: 0.7)),
+                      const SizedBox(width: 6),
+                      Text('排版预览',
+                          style: Theme.of(context)
+                              .textTheme
+                              .labelMedium
+                              ?.copyWith(
+                                  color:
+                                      widget.textColor.withValues(alpha: 0.7))),
+                    ],
+                  ),
+                  if (widget.onPickTextColor != null)
+                    Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: widget.onPickTextColor,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 36),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 6),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 10,
+                                  height: 10,
+                                  decoration: BoxDecoration(
+                                    color: widget.textColor,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: widget.backgroundColor
+                                                  .computeLuminance() >
+                                              0.5
+                                          ? Colors.black.withValues(alpha: 0.25)
+                                          : Colors.white.withValues(alpha: 0.4),
+                                      width: 0.8,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  '文字颜色',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .labelMedium
+                                      ?.copyWith(
+                                          color: widget.textColor
+                                              .withValues(alpha: 0.7)),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 5),
-                            Text(
-                              '文字颜色',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelMedium
-                                  ?.copyWith(
-                                      color: widget.textColor
-                                          .withValues(alpha: 0.7)),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
-                  ],
                 ],
               );
 
               final rightText = Text(
                 '${_current.currentPreset.label} · 行高 ${_current.lineHeight.toStringAsFixed(2)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: Theme.of(context)
                     .textTheme
                     .bodySmall
@@ -608,9 +643,9 @@ class ReaderTypographySheetState extends State<ReaderTypographySheet> {
 
               return Row(
                 children: [
-                  leftItems,
-                  const Spacer(),
-                  rightText,
+                  Expanded(child: leftItems),
+                  const SizedBox(width: 8),
+                  Flexible(child: rightText),
                 ],
               );
             },
@@ -683,6 +718,7 @@ class ReaderTypographySheetState extends State<ReaderTypographySheet> {
               selected: active == presets[i].$1,
               onSelected: (_) {
                 if (presets[i].$1 == ReaderTypographyPreset.custom) return;
+                HapticFeedback.selectionClick();
                 final target = switch (presets[i].$1) {
                   ReaderTypographyPreset.compact => ReaderTypography.compact(),
                   ReaderTypographyPreset.loose => ReaderTypography.loose(),

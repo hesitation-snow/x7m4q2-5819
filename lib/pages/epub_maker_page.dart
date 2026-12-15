@@ -45,6 +45,8 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
 
   TextEditingController? _titleController;
   String? _selectedCoverPath;
+  bool _useDefaultCover = false;
+  bool _exporting = false;
   String? _lastEditingKey;
 
   @override
@@ -87,6 +89,7 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
         _titleController!.text = presetTitle;
       }
       _selectedCoverPath = task.customCoverPath;
+      _useDefaultCover = false;
     }
   }
 
@@ -98,7 +101,8 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
     }
     await _service.confirmMetadataAndPackage(
       customTitle: title,
-      customCoverPath: _selectedCoverPath,
+      customCoverPath: _useDefaultCover ? null : _selectedCoverPath,
+      useDefaultCover: _useDefaultCover || _selectedCoverPath == null,
     );
   }
 
@@ -246,6 +250,7 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
         setState(() {
           _localFileExists[photo.path] = true;
           _selectedCoverPath = photo.path;
+          _useDefaultCover = false;
         });
       }
     } catch (e) {
@@ -260,30 +265,36 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
     String fileName, {
     String? mimeType,
   }) async {
-    final effectiveMime = mimeType ??
-        (fileName.endsWith('.txt') ? 'text/plain' : 'application/epub+zip');
-    if (Platform.isAndroid || Platform.isIOS) {
-      try {
-        const platform = MethodChannel('moe.yutro.yomiru/epub_export');
-        final saved = await platform.invokeMethod<bool>('saveDocument', {
-          'filePath': filePath,
-          'fileName': fileName,
-          'mimeType': effectiveMime,
-        });
-        if (saved == true && mounted) {
-          showFloatingPrompt(context, '文件已另存为');
-          return;
-        } else if (saved == false) {
+    if (_exporting) return;
+    _exporting = true;
+    try {
+      final effectiveMime = mimeType ??
+          (fileName.endsWith('.txt') ? 'text/plain' : 'application/epub+zip');
+      if (Platform.isAndroid || Platform.isIOS) {
+        try {
+          const platform = MethodChannel('moe.yutro.yomiru/epub_export');
+          final saved = await platform.invokeMethod<bool>('saveDocument', {
+            'filePath': filePath,
+            'fileName': fileName,
+            'mimeType': effectiveMime,
+          });
+          if (saved == true && mounted) {
+            showFloatingPrompt(context, '文件已另存为');
+            return;
+          } else if (saved == false) {
+            return;
+          }
+        } catch (e) {
+          if (mounted) {
+            showFloatingPrompt(context, '另存为失败: $e');
+          }
           return;
         }
-      } catch (e) {
-        if (mounted) {
-          showFloatingPrompt(context, '另存为失败: $e');
-        }
-        return;
+      } else if (mounted) {
+        showFloatingPrompt(context, '文件已导出到：$filePath');
       }
-    } else if (mounted) {
-      showFloatingPrompt(context, '文件已导出到：$filePath');
+    } finally {
+      _exporting = false;
     }
   }
 
@@ -292,6 +303,8 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
     String fileName, {
     required String mimeType,
   }) async {
+    if (_exporting) return;
+    _exporting = true;
     try {
       final file = File(filePath);
       if (!await file.exists()) {
@@ -318,6 +331,8 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
       );
     } catch (e) {
       if (mounted) showLkError(context, '导出失败: $e');
+    } finally {
+      _exporting = false;
     }
   }
 
@@ -970,9 +985,12 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
             const SizedBox(width: 16),
             Expanded(
               child: FilledButton.icon(
-                onPressed: task.isPaused
-                    ? () => _service.resumeTask()
-                    : () => _service.pauseTask(),
+                onPressed:
+                    (!task.isPaused && task.phase == EpubTaskPhase.packaging)
+                        ? null
+                        : (task.isPaused
+                            ? () => _service.resumeTask()
+                            : () => _service.pauseTask()),
                 icon: Icon(task.isPaused
                     ? Icons.play_arrow_rounded
                     : Icons.pause_rounded),
@@ -1076,7 +1094,8 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
 
-    final isDefaultSelected = _selectedCoverPath == null ||
+    final isDefaultSelected = _useDefaultCover ||
+        _selectedCoverPath == null ||
         _selectedCoverPath!.isEmpty ||
         _selectedCoverPath!.endsWith('cover.jpg');
 
@@ -1252,6 +1271,7 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
                                   onTap: () {
                                     setState(() {
                                       _selectedCoverPath = null;
+                                      _useDefaultCover = true;
                                     });
                                   },
                                   image: _buildDefaultCoverThumbnail(task),
@@ -1316,6 +1336,7 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
                                 onTap: () {
                                   setState(() {
                                     _selectedCoverPath = illPath;
+                                    _useDefaultCover = false;
                                   });
                                 },
                                 image: Image.file(
@@ -1394,14 +1415,14 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
   Widget _buildCoverPreview(EpubDownloadTask task) {
     final path = _selectedCoverPath;
     Widget imageWidget;
-    if (_hasLocalFile(path)) {
+    if (!_useDefaultCover && _hasLocalFile(path)) {
       imageWidget = Image.file(
         File(path!),
         cacheWidth: imageCacheDimension(context, 120),
         fit: BoxFit.cover,
         errorBuilder: (_, __, ___) => _buildPlaceholderCover(),
       );
-    } else if (_hasLocalFile(task.customCoverPath)) {
+    } else if (!_useDefaultCover && _hasLocalFile(task.customCoverPath)) {
       imageWidget = Image.file(
         File(task.customCoverPath!),
         cacheWidth: imageCacheDimension(context, 120),
@@ -1472,14 +1493,6 @@ class _EpubMakerPageState extends State<EpubMakerPage> {
   }
 
   Widget _buildDefaultCoverThumbnail(EpubDownloadTask task) {
-    if (_hasLocalFile(task.customCoverPath)) {
-      return Image.file(
-        File(task.customCoverPath!),
-        cacheWidth: imageCacheDimension(context, 64),
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => _buildPlaceholderCover(),
-      );
-    }
     if (task.coverUrl.isNotEmpty) {
       return CoverImage(
         url: task.coverUrl,

@@ -93,6 +93,7 @@ class _SearchPageState extends State<SearchPage> {
   void initState() {
     super.initState();
     _focus.addListener(_onFocusChanged);
+    LKClient.sessionRev.addListener(_onSessionChanged);
     LKStore.hideBraveBooks.addListener(_onHideBraveRev);
     LKStore.braveBookRevision.addListener(_onHideBraveRev);
     LKStore.gridColumnCount.addListener(_onHideBraveRev);
@@ -117,6 +118,12 @@ class _SearchPageState extends State<SearchPage> {
     }
   }
 
+  void _onSessionChanged() {
+    if (!mounted) return;
+    EpubCatalog.reset();
+    _loadSearchHistory();
+  }
+
   void _onFocusChanged() {
     if (mounted && _hasFocus != _focus.hasFocus) {
       setState(() => _hasFocus = _focus.hasFocus);
@@ -134,6 +141,7 @@ class _SearchPageState extends State<SearchPage> {
     _focus
       ..removeListener(_onFocusChanged)
       ..dispose();
+    LKClient.sessionRev.removeListener(_onSessionChanged);
     LKStore.hideBraveBooks.removeListener(_onHideBraveRev);
     LKStore.braveBookRevision.removeListener(_onHideBraveRev);
     LKStore.gridColumnCount.removeListener(_onHideBraveRev);
@@ -294,16 +302,20 @@ class _SearchPageState extends State<SearchPage> {
         workType: criteria.workType,
       );
       if (!mounted || request != _requestSerial) return;
+      final seen = append
+          ? _items.map((e) => (e as LKBook).bookId).toSet()
+          : <int>{};
+      final deduped = items.where((b) => seen.add(b.bookId)).toList();
       setState(() {
         if (append) {
-          _items.addAll(items);
+          _items.addAll(deduped);
         } else {
           _items
             ..clear()
-            ..addAll(items);
+            ..addAll(deduped);
         }
         _page = page;
-        _hasMore = items.length >= 20;
+        _hasMore = items.length >= 20 && (!append || deduped.isNotEmpty);
         _error = null;
       });
     } catch (e) {
@@ -362,16 +374,21 @@ class _SearchPageState extends State<SearchPage> {
         hasMore = start + items.length < matched.length || !EpubCatalog.done;
       }
       if (!mounted || request != _requestSerial) return;
+      final seen = append
+          ? _items.map((e) => (e as LKBook).bookId).toSet()
+          : <int>{};
+      final deduped =
+          items.where((b) => seen.add((b as LKBook).bookId)).toList();
       setState(() {
         if (append) {
-          _items.addAll(items);
+          _items.addAll(deduped);
         } else {
           _items
             ..clear()
-            ..addAll(items);
+            ..addAll(deduped);
         }
         _page = page;
-        _hasMore = hasMore;
+        _hasMore = hasMore && (!append || deduped.isNotEmpty);
         _error = null;
       });
     } catch (e) {
@@ -462,7 +479,8 @@ class _SearchPageState extends State<SearchPage> {
                         return TextField(
                           controller: _controller,
                           focusNode: _focus,
-                          autofocus: widget.initialTag == null,
+                          autofocus: widget.initialTag == null &&
+                              (widget.initialQuery?.trim().isEmpty ?? true),
                           textInputAction: TextInputAction.search,
                           onChanged: _onQueryChanged,
                           onSubmitted: (_) {
@@ -520,13 +538,20 @@ class _SearchPageState extends State<SearchPage> {
                       padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                       child: Row(
                         children: [
-                          _segBtn('相关', 'relevance'),
-                          const SizedBox(width: 8),
-                          _segBtn('最新', 'new'),
+                          Expanded(
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                _segBtn('相关', 'relevance'),
+                                _segBtn('最新', 'new'),
+                              ],
+                            ),
+                          ),
                           if (_sort != 'relevance' ||
                               _tag != null ||
-                              _channel != null) ...[
-                            const Spacer(),
+                              _channel != null)
                             TextButton.icon(
                               onPressed: _resetFilters,
                               icon: const Icon(Icons.filter_alt_off_outlined,
@@ -536,7 +561,6 @@ class _SearchPageState extends State<SearchPage> {
                                 visualDensity: VisualDensity.compact,
                               ),
                             ),
-                          ],
                         ],
                       ),
                     ),
@@ -668,7 +692,11 @@ class _SearchPageState extends State<SearchPage> {
                         children: [
                           for (final item in _history)
                             ActionChip(
-                              label: Text(item),
+                              label: Text(
+                                item,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                               onPressed: () {
                                 _controller.text = item;
                                 _dismissKeyboard();
@@ -698,7 +726,7 @@ class _SearchPageState extends State<SearchPage> {
           hasMore: _hasMore,
           loading: _loading || _refreshing,
           error: _error,
-          pageKey: _page,
+          pageKey: _page + 1,
           onLoadMore: () => _search(_page + 1, true),
         )),
       ];
@@ -713,7 +741,7 @@ class _SearchPageState extends State<SearchPage> {
             (_, i) {
               if (i >= visibleItems.length) {
                 return ListContinuation(
-                    pageKey: _page,
+                    pageKey: _page + 1,
                     loading: _loading || _refreshing,
                     error: _error,
                     onLoadMore: () => _search(_page + 1, true));

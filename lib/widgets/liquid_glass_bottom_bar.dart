@@ -438,6 +438,8 @@ class _LiquidGlassBottomBarState extends State<LiquidGlassBottomBar>
   bool _reduceMotion = false;
   int? _focusHighlight;
   int? _pendingSelection;
+  int? _activePointer;
+  int? _lastDragSegment;
 
   double get _selected => widget.destinations.isEmpty
       ? 0.5
@@ -528,6 +530,8 @@ class _LiquidGlassBottomBarState extends State<LiquidGlassBottomBar>
         widget.barFrac <= 0.01) {
       _dragging = false;
       _pressed = false;
+      _activePointer = null;
+      _lastDragSegment = null;
       if (!acceptedInternalSelection) {
         _springX.stop();
         _springY.stop();
@@ -554,6 +558,12 @@ class _LiquidGlassBottomBarState extends State<LiquidGlassBottomBar>
   }
 
   void _select(int index, {bool springBack = false}) {
+    final crossedSegment = springBack && _lastDragSegment == index;
+    _activePointer = null;
+    _lastDragSegment = null;
+    if (!crossedSegment) {
+      HapticFeedback.selectionClick();
+    }
     setState(() {
       _pressed = false;
       _dragging = false;
@@ -587,14 +597,16 @@ class _LiquidGlassBottomBarState extends State<LiquidGlassBottomBar>
     _springX.value = _stretch;
     _springY.value = _stretchY;
     _springX.animateWith(SpringSimulation(spring, _springX.value, 0,
-        velocity.dx.sign * velocity.dx.abs().clamp(0.0, 1800) / 90));
+        velocity.dx.abs().clamp(0.0, 1800) / 90));
     _springY.animateWith(SpringSimulation(spring, _springY.value, 0,
-        velocity.dy.sign * velocity.dy.abs().clamp(0.0, 1800) / 140));
+        velocity.dy.abs().clamp(0.0, 1800) / 140));
   }
 
   void _cancel() {
     _springX.stop();
     _springY.stop();
+    _activePointer = null;
+    _lastDragSegment = null;
     setState(() {
       _pressed = false;
       _dragging = false;
@@ -636,15 +648,14 @@ class _LiquidGlassBottomBarState extends State<LiquidGlassBottomBar>
     final barScale = optics.barHeight / 50;
     // heightFactor is essential in Scaffold.bottomNavigationBar: do not consume
     // the whole viewport, nor intercept taps in the page above the 50px bar.
+    final bottomInset = math.max(media.padding.bottom, optics.floatingHeight);
     return Align(
       heightFactor: 1,
       alignment: Alignment.bottomCenter,
       child: Padding(
-        padding: EdgeInsets.only(
-            bottom: math.max(media.padding.bottom, optics.floatingHeight)),
+        padding: EdgeInsets.only(bottom: bottomInset),
         child: Transform.translate(
-          offset: Offset(
-              0, (1 - fraction) * (barHeight + optics.floatingHeight + 10)),
+          offset: Offset(0, (1 - fraction) * (barHeight + bottomInset + 16)),
           child: SizedBox(
             width: liquidGlassBarWidth(context, optics),
             height: barHeight,
@@ -670,14 +681,29 @@ class _LiquidGlassBottomBarState extends State<LiquidGlassBottomBar>
               ));
               return Listener(
                 onPointerDown: (event) {
+                  if (_activePointer != null &&
+                      _activePointer != event.pointer) {
+                    return;
+                  }
+                  _activePointer = event.pointer;
                   _velocityTracker = VelocityTracker.withKind(event.kind)
                     ..addPosition(event.timeStamp, event.position);
                   setState(() => _pressed = true);
                 },
-                onPointerMove: (event) => _velocityTracker?.addPosition(
-                    event.timeStamp, event.position),
-                onPointerUp: (_) => setState(() => _pressed = false),
-                onPointerCancel: (_) => _cancel(),
+                onPointerMove: (event) {
+                  if (_activePointer != event.pointer) return;
+                  _velocityTracker?.addPosition(
+                      event.timeStamp, event.position);
+                },
+                onPointerUp: (event) {
+                  if (_activePointer != event.pointer) return;
+                  _activePointer = null;
+                  setState(() => _pressed = false);
+                },
+                onPointerCancel: (event) {
+                  if (_activePointer != event.pointer) return;
+                  _cancel();
+                },
                 child: GestureDetector(
                   excludeFromSemantics: true,
                   behavior: HitTestBehavior.opaque,
@@ -689,19 +715,32 @@ class _LiquidGlassBottomBarState extends State<LiquidGlassBottomBar>
                   },
                   onHorizontalDragStart: (d) {
                     _controller.stop();
+                    final pos = (d.localPosition.dx / width).clamp(0.0, 1.0);
+                    _lastDragSegment =
+                        (pos * count).floor().clamp(0, count - 1);
                     setState(() {
                       _dragging = true;
                       _pressed = true;
-                      _position = (d.localPosition.dx / width).clamp(0, 1);
+                      _position = pos;
                     });
                   },
                   onHorizontalDragUpdate: (d) {
                     if (!_dragging) return;
+                    final pos = (d.localPosition.dx / width).clamp(0.0, 1.0);
+                    final nextSegment =
+                        (pos * count).floor().clamp(0, count - 1);
+                    if (_lastDragSegment != nextSegment) {
+                      _lastDragSegment = nextSegment;
+                      HapticFeedback.selectionClick();
+                    }
+                    final instant = _reduceMotion
+                        ? 0.0
+                        : ((d.primaryDelta ?? 0).abs() * 0.65).clamp(0.0, 14.0);
                     setState(() {
-                      _position = (d.localPosition.dx / width).clamp(0, 1);
+                      _position = pos;
                       _stretch = _reduceMotion
                           ? 0
-                          : ((d.primaryDelta ?? 0).abs() * 0.65).clamp(0, 14);
+                          : (_stretch * 0.5 + instant * 0.5);
                     });
                   },
                   onHorizontalDragEnd: (_) {
@@ -716,11 +755,14 @@ class _LiquidGlassBottomBarState extends State<LiquidGlassBottomBar>
                     animation:
                         Listenable.merge([_controller, _springX, _springY]),
                     builder: (context, _) {
-                      final lensWidth = math.min(
-                          width, base + (raised ? 7 * barScale : 0) + _stretch);
+                      final safeStretch = math.max(0.0, _stretch);
+                      final safeStretchY =
+                          _reduceMotion ? 0.0 : math.max(0.0, _stretchY);
+                      final lensWidth = math.min(width,
+                          base + (raised ? 7 * barScale : 0) + safeStretch);
                       final lensHeight =
                           (raised ? 48.0 * barScale : 40.0 * barScale) +
-                              _stretchY;
+                              safeStretchY;
                       final left = (_position * width - lensWidth / 2)
                           .clamp(0.0, math.max(0.0, width - lensWidth))
                           .toDouble();

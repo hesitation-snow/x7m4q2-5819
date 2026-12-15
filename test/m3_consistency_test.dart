@@ -43,7 +43,7 @@ void main() {
         await tester.tap(find.text('feedback'));
         await tester.pumpAndSettle();
         expect(find.byType(M3SheetHeader), findsOneWidget);
-        expect(find.byType(M3OptionTile), findsNWidgets(2));
+        expect(find.byType(M3OptionTile), findsNWidgets(3));
         expect(tester.takeException(), isNull);
         await tester.tap(find.byTooltip('关闭'));
         await tester.pumpAndSettle();

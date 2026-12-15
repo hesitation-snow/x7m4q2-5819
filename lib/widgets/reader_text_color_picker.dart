@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../services/app_motion.dart';
@@ -219,11 +222,15 @@ class _ReaderTextColorDialogState extends State<ReaderTextColorDialog> {
                 children: [
                   Icon(Icons.palette_outlined, size: 20, color: scheme.primary),
                   const SizedBox(width: 8),
-                  const Text(
-                    '文字颜色',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                  const Expanded(
+                    child: Text(
+                      '文字颜色',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                    ),
                   ),
-                  const Spacer(),
                   TextButton.icon(
                     style: TextButton.styleFrom(
                       visualDensity: VisualDensity.compact,
@@ -302,6 +309,14 @@ class _ReaderTextColorDialogState extends State<ReaderTextColorDialog> {
   Widget _buildPreviewCard() {
     final hexCode = formatHexColor(_currentColor);
     final isDefault = _isResetToDefault || _currentColor == widget.defaultColor;
+    final bgLum = widget.backgroundColor.computeLuminance();
+    final fgLum = _currentColor.computeLuminance();
+    final contrast =
+        (math.max(bgLum, fgLum) + 0.05) / (math.min(bgLum, fgLum) + 0.05);
+    final lowContrast = contrast < 3.0;
+    final dotBorderColor = bgLum > 0.5
+        ? Colors.black.withValues(alpha: 0.25)
+        : Colors.white.withValues(alpha: 0.6);
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -332,20 +347,43 @@ class _ReaderTextColorDialogState extends State<ReaderTextColorDialog> {
                   color: _currentColor,
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.8),
+                    color: dotBorderColor,
                     width: 1,
                   ),
                 ),
               ),
               const SizedBox(width: 6),
-              Text(
-                '效果预览 ($hexCode${isDefault ? ' · 默认' : ''})',
-                style: TextStyle(
-                  color: _currentColor.withValues(alpha: 0.75),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
+              Expanded(
+                child: Text(
+                  '效果预览 ($hexCode${isDefault ? ' · 默认' : ''})',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: _currentColor.withValues(alpha: 0.75),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
+              if (lowContrast) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.errorContainer,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '对比度偏低',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: Theme.of(context).colorScheme.onErrorContainer,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 8),
@@ -366,7 +404,7 @@ class _ReaderTextColorDialogState extends State<ReaderTextColorDialog> {
   /// 2D 饱和度与亮度调色板
   Widget _buildSaturationValueBoard() {
     return SizedBox(
-      height: 95,
+      height: 104,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(10),
         child: LayoutBuilder(
@@ -374,12 +412,25 @@ class _ReaderTextColorDialogState extends State<ReaderTextColorDialog> {
             final w = constraints.maxWidth;
             final h = constraints.maxHeight;
 
-            return GestureDetector(
-              onPanDown: (details) {
-                _updateSatVal(details.localPosition, w, h);
-              },
-              onPanUpdate: (details) {
-                _updateSatVal(details.localPosition, w, h);
+            return RawGestureDetector(
+              gestures: <Type, GestureRecognizerFactory>{
+                _TextPickerEagerPanRecognizer:
+                    GestureRecognizerFactoryWithHandlers<
+                        _TextPickerEagerPanRecognizer>(
+                  _TextPickerEagerPanRecognizer.new,
+                  (_TextPickerEagerPanRecognizer instance) {
+                    instance
+                      ..onDown = (details) {
+                        _updateSatVal(details.localPosition, w, h);
+                      }
+                      ..onStart = (details) {
+                        _updateSatVal(details.localPosition, w, h);
+                      }
+                      ..onUpdate = (details) {
+                        _updateSatVal(details.localPosition, w, h);
+                      };
+                  },
+                ),
               },
               child: CustomPaint(
                 size: Size(w, h),
@@ -402,31 +453,41 @@ class _ReaderTextColorDialogState extends State<ReaderTextColorDialog> {
     _onHsvChanged(_hsv.withSaturation(sat).withValue(val));
   }
 
-  /// 色相 Rainbow 渐变滑杆
+  /// 色相 Rainbow 渐变滑杆（外层保持 42dp 触摸高度）
   Widget _buildHueSlider() {
     return SizedBox(
-      height: 22,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(11),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final w = constraints.maxWidth;
-            final h = constraints.maxHeight;
+      height: 42,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final w = constraints.maxWidth;
+          final h = constraints.maxHeight;
 
-            return GestureDetector(
-              onPanDown: (details) {
-                _updateHue(details.localPosition, w);
-              },
-              onPanUpdate: (details) {
-                _updateHue(details.localPosition, w);
-              },
-              child: CustomPaint(
-                size: Size(w, h),
-                painter: _HueSliderPainter(hue: _hsv.hue),
+          return RawGestureDetector(
+            gestures: <Type, GestureRecognizerFactory>{
+              _TextPickerEagerPanRecognizer:
+                  GestureRecognizerFactoryWithHandlers<
+                      _TextPickerEagerPanRecognizer>(
+                _TextPickerEagerPanRecognizer.new,
+                (_TextPickerEagerPanRecognizer instance) {
+                  instance
+                    ..onDown = (details) {
+                      _updateHue(details.localPosition, w);
+                    }
+                    ..onStart = (details) {
+                      _updateHue(details.localPosition, w);
+                    }
+                    ..onUpdate = (details) {
+                      _updateHue(details.localPosition, w);
+                    };
+                },
               ),
-            );
-          },
-        ),
+            },
+            child: CustomPaint(
+              size: Size(w, h),
+              painter: _HueSliderPainter(hue: _hsv.hue),
+            ),
+          );
+        },
       ),
     );
   }
@@ -538,14 +599,10 @@ class _ReaderTextColorDialogState extends State<ReaderTextColorDialog> {
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: kQuickReadingTextColors.take(7).map(buildSwatch).toList(),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: kQuickReadingTextColors.skip(7).map(buildSwatch).toList(),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          children: kQuickReadingTextColors.map(buildSwatch).toList(),
         ),
       ],
     );
@@ -587,9 +644,13 @@ class _SaturationValuePainter extends CustomPainter {
     final vertPaint = Paint()..shader = verticalGradient.createShader(rect);
     canvas.drawRect(rect, vertPaint);
 
-    // 绘制指示器手柄
-    final thumbX = saturation * size.width;
-    final thumbY = (1.0 - value) * size.height;
+    // 绘制指示器手柄（向内留出圆点半径避免贴边裁切）
+    final thumbX = (saturation * size.width)
+        .clamp(8.5, math.max(8.5, size.width - 8.5))
+        .toDouble();
+    final thumbY = ((1.0 - value) * size.height)
+        .clamp(8.5, math.max(8.5, size.height - 8.5))
+        .toDouble();
     final thumbCenter = Offset(thumbX, thumbY);
 
     final borderPaint = Paint()
@@ -631,40 +692,54 @@ class _HueSliderPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
+    const trackHeight = 20.0;
+    final trackTop = (size.height - trackHeight) / 2;
+    final trackRect = Rect.fromLTWH(0, trackTop, size.width, trackHeight);
     const gradient = LinearGradient(
       begin: Alignment.centerLeft,
       end: Alignment.centerRight,
       colors: _hueColors,
     );
 
-    final bgPaint = Paint()..shader = gradient.createShader(rect);
+    final bgPaint = Paint()..shader = gradient.createShader(trackRect);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, Radius.circular(size.height / 2)),
+      RRect.fromRectAndRadius(trackRect, const Radius.circular(trackHeight / 2)),
       bgPaint,
     );
 
-    // 指示器手柄
-    final thumbX = (hue / 360.0).clamp(0.0, 1.0) * size.width;
+    // 指示器手柄（向内留出半径避免边缘裁切）
+    final minX = math.min(9.5, size.width / 2);
+    final maxX = math.max(minX, size.width - 9.5);
+    final thumbX = ((hue / 360.0).clamp(0.0, 1.0) * size.width)
+        .clamp(minX, maxX)
+        .toDouble();
     final thumbCenter = Offset(thumbX, size.height / 2);
 
     final shadowPaint = Paint()
       ..color = Colors.black.withValues(alpha: 0.25)
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2);
-    canvas.drawCircle(thumbCenter + const Offset(0, 1), 9, shadowPaint);
+    canvas.drawCircle(thumbCenter + const Offset(0, 1), 9.5, shadowPaint);
 
     final thumbBorder = Paint()
       ..color = Colors.white
       ..style = PaintingStyle.fill;
-    canvas.drawCircle(thumbCenter, 9, thumbBorder);
+    canvas.drawCircle(thumbCenter, 9.5, thumbBorder);
 
     final currentColor = HSVColor.fromAHSV(1.0, hue, 1.0, 1.0).toColor();
     final thumbInner = Paint()..color = currentColor;
-    canvas.drawCircle(thumbCenter, 6, thumbInner);
+    canvas.drawCircle(thumbCenter, 6.5, thumbInner);
   }
 
   @override
   bool shouldRepaint(_HueSliderPainter oldDelegate) {
     return oldDelegate.hue != hue;
+  }
+}
+
+class _TextPickerEagerPanRecognizer extends PanGestureRecognizer {
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    resolve(GestureDisposition.accepted);
   }
 }

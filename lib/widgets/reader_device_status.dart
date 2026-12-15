@@ -39,6 +39,7 @@ class _ReaderDeviceStatusState extends State<ReaderDeviceStatus>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted) return;
     if (state == AppLifecycleState.resumed) {
       setState(() => _time = DateTime.now());
       _scheduleNextMinute();
@@ -63,7 +64,11 @@ class _ReaderDeviceStatusState extends State<ReaderDeviceStatus>
     return IgnorePointer(
       child: Text(
         time,
-        style: TextStyle(fontSize: effectiveFontSize, color: widget.color),
+        style: TextStyle(
+          fontSize: effectiveFontSize,
+          color: widget.color,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
       ),
     );
   }

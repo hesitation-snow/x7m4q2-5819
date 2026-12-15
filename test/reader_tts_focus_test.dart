@@ -20,6 +20,7 @@ import 'package:yomiru/reader/reading_position.dart';
 import 'package:yomiru/reader/scroll_layout_index.dart';
 import 'package:yomiru/services/app_motion.dart';
 import 'package:yomiru/services/reader_volume_keys.dart';
+import 'package:yomiru/services/system_tts.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -270,6 +271,7 @@ void main() {
       messenger.setMockMethodCallHandler(ReaderVolumeKeys.channel, null);
       messenger.setMockMessageHandler(wakeChannel, null);
       messenger.setMockMethodCallHandler(ttsChannel, null);
+      NativeSystemTtsService.resetChannelStateForTesting();
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
       debugDefaultTargetPlatformOverride = null;
@@ -494,6 +496,7 @@ void main() {
       messenger.setMockMethodCallHandler(ReaderVolumeKeys.channel, null);
       messenger.setMockMessageHandler(wakeChannel, null);
       messenger.setMockMethodCallHandler(ttsChannel, null);
+      NativeSystemTtsService.resetChannelStateForTesting();
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
       debugDefaultTargetPlatformOverride = null;
@@ -678,6 +681,7 @@ void main() {
       messenger.setMockMethodCallHandler(ReaderVolumeKeys.channel, null);
       messenger.setMockMessageHandler(wakeChannel, null);
       messenger.setMockMethodCallHandler(ttsChannel, null);
+      NativeSystemTtsService.resetChannelStateForTesting();
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
       debugDefaultTargetPlatformOverride = null;
@@ -826,6 +830,7 @@ void main() {
       messenger.setMockMethodCallHandler(ReaderVolumeKeys.channel, null);
       messenger.setMockMessageHandler(wakeChannel, null);
       messenger.setMockMethodCallHandler(ttsChannel, null);
+      NativeSystemTtsService.resetChannelStateForTesting();
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
       debugDefaultTargetPlatformOverride = null;

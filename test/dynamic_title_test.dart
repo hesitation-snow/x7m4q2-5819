@@ -142,7 +142,7 @@ void main() {
       final contentFinder = find.byKey(const ValueKey('dynamic-content-input'));
       expect(titleFinder, findsOneWidget);
       expect(contentFinder, findsOneWidget);
-      expect(find.text('好的标题更容易获得支持，选填 20 字'), findsOneWidget);
+      expect(find.text('好的标题更容易获得支持，选填，最多 48 字'), findsOneWidget);
       expect(find.text('选填'), findsOneWidget);
 
       final titleField = tester.widget<TextField>(titleFinder);

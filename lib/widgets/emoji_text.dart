@@ -1,4 +1,7 @@
+import 'dart:async' show unawaited;
+
 import '../services/app_motion.dart';
+import '../services/emoji_catalog.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
@@ -61,7 +64,23 @@ class LkEmojiText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final segments = parseLkEmojiText(text, emojiUrls);
+    if (emojiUrls.isEmpty && _lkEmojiCodePattern.hasMatch(text)) {
+      if (!YomiruEmojiCatalog.loaded && YomiruEmojiCatalog.urls.isEmpty) {
+        unawaited(
+          YomiruEmojiCatalog.load().then<void>((_) {}, onError: (Object _) {}),
+        );
+      }
+      return ValueListenableBuilder<int>(
+        valueListenable: YomiruEmojiCatalog.revision,
+        builder: (context, _, __) =>
+            _buildRichText(context, YomiruEmojiCatalog.urls),
+      );
+    }
+    return _buildRichText(context, emojiUrls);
+  }
+
+  Widget _buildRichText(BuildContext context, Map<String, String> urls) {
+    final segments = parseLkEmojiText(text, urls);
     final scaledEmojiSize = MediaQuery.textScalerOf(context).scale(emojiSize);
     return Text.rich(
       TextSpan(

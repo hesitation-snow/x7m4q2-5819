@@ -44,6 +44,7 @@ class _DMChatPageState extends State<_DMChatPageBody> {
   double _lastViewInset = 0;
   final _session = SessionStamp();
   bool _sending = false;
+  bool _discardDialogOpen = false;
   int _loadSerial = 0;
   bool _loading = true;
   bool _refreshing = false;
@@ -57,20 +58,7 @@ class _DMChatPageState extends State<_DMChatPageBody> {
   void initState() {
     super.initState();
     _focus.addListener(_onFocusChanged);
-    unawaited(_loadEmojis());
     _load();
-  }
-
-  Future<void> _loadEmojis() async {
-    if (YomiruEmojiCatalog.urls.isNotEmpty) return;
-    try {
-      await YomiruEmojiCatalog.load();
-      if (mounted && YomiruEmojiCatalog.urls.isNotEmpty) {
-        setState(() {});
-      }
-    } catch (_) {
-      // 表情目录不可用时保留原始文本，不影响私信收发。
-    }
   }
 
   void _onFocusChanged() {
@@ -193,7 +181,9 @@ class _DMChatPageState extends State<_DMChatPageBody> {
       if (mounted && _session.isCurrent) setState(() => _sending = false);
     }
     if (!sent || !mounted || !_session.isCurrent) return;
-    await _load();
+    try {
+      await _load();
+    } catch (_) {}
     if (mounted && _session.isCurrent) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _scroll.hasClients && _scroll.offset > 0) {
@@ -221,14 +211,51 @@ class _DMChatPageState extends State<_DMChatPageBody> {
     }
     _lastViewInset = inset;
     final inputActive = _hasFocus || inset > 0;
-    return PopScope(
-      canPop: !inputActive,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
-          _dismissInput();
-        }
-      },
-      child: Scaffold(
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _input,
+      builder: (context, value, _) {
+        final hasDraft = value.text.trim().isNotEmpty;
+        return PopScope(
+          canPop: !inputActive && !_sending && !hasDraft,
+          onPopInvokedWithResult: (didPop, _) async {
+            if (didPop) return;
+            if (inputActive) {
+              _dismissInput();
+              return;
+            }
+            if (_sending || _discardDialogOpen) return;
+            if (!hasDraft) {
+              if (mounted) Navigator.of(context).pop();
+              return;
+            }
+            _discardDialogOpen = true;
+            try {
+              final discard = await showDialog<bool>(
+                animationStyle: AppMotion.style(context),
+                context: context,
+                builder: (dialogCtx) => AlertDialog(
+                  title: const Text('放弃未发送的私信？'),
+                  content: const Text('当前输入框中的内容将不会被保留。'),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(dialogCtx, false),
+                      child: const Text('继续编辑'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(dialogCtx, true),
+                      child: const Text('放弃'),
+                    ),
+                  ],
+                ),
+              );
+              if (discard == true && context.mounted) {
+                Navigator.of(context).pop();
+              }
+            } finally {
+              _discardDialogOpen = false;
+            }
+          },
+          child: Scaffold(
         backgroundColor: scheme.surfaceContainerLowest,
         appBar: AppBar(
           title: GestureDetector(
@@ -512,13 +539,19 @@ class _DMChatPageState extends State<_DMChatPageBody> {
                 ValueListenableBuilder<TextEditingValue>(
                   valueListenable: _input,
                   builder: (context, value, _) {
-                    final canSend = !_sending && value.text.trim().isNotEmpty;
+                    final hasText = value.text.trim().isNotEmpty;
                     return FilledButton(
                       style: FilledButton.styleFrom(
                         shape: const StadiumBorder(),
                         minimumSize: const Size(64, 42),
+                        backgroundColor: hasText
+                            ? null
+                            : scheme.onSurface.withValues(alpha: 0.12),
+                        foregroundColor: hasText
+                            ? null
+                            : scheme.onSurface.withValues(alpha: 0.38),
                       ),
-                      onPressed: canSend ? _send : null,
+                      onPressed: _sending ? null : _send,
                       child: Text(_sending ? '发送中…' : '发送'),
                     );
                   },
@@ -529,6 +562,8 @@ class _DMChatPageState extends State<_DMChatPageBody> {
           ),
         ]),
       ),
+    );
+      },
     );
   }
 }

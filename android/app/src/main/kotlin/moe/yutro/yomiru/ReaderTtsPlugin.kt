@@ -73,8 +73,14 @@ class ReaderTtsPlugin :
                     )
                     ttsReady = listenerStatus == TextToSpeech.SUCCESS
                     ttsInitFailed = !ttsReady
+                    if (!ttsReady) {
+                        engine.shutdown()
+                        tts = null
+                    }
                 } else {
                     ttsInitFailed = true
+                    engine?.shutdown()
+                    tts = null
                 }
             }
         }
@@ -147,11 +153,7 @@ class ReaderTtsPlugin :
             call.method == "stop" || call.method == "pause" -> {
                 activeTtsId = null
                 activeClientId = null
-                val cancelled = pendingFileSynthesis.values.toList()
-                pendingFileSynthesis.clear()
-                pendingFileClientIds.clear()
-                pendingFilePaths.clear()
-                cancelled.forEach { it.error("TTS_STOPPED", "Speech synthesis was stopped", null) }
+                cancelPendingFileSynthesis("TTS_STOPPED", "Speech synthesis was stopped")
                 if (engine != null && engine.stop() == TextToSpeech.ERROR) {
                     result.error("stop_failed", "Could not stop speech", null)
                 } else {
@@ -182,7 +184,7 @@ class ReaderTtsPlugin :
             "getEngines" -> result.success(engine.engines.map {
                 mapOf("name" to it.name, "label" to it.label, "isSystem" to it.name.startsWith("com."))
             })
-            "getVoices" -> result.success((engine.voices ?: emptySet()).map { voiceToMap(it) })
+            "getVoices" -> result.success(safeVoices(engine).map { voiceToMap(it) })
             "setLanguage" -> {
                 val locale = parseLocale((call.arguments as? String) ?: (args?.get("locale") as? String))
                 if (locale == null) {
@@ -198,7 +200,7 @@ class ReaderTtsPlugin :
             }
             "setVoice" -> {
                 val id = (args?.get("id") as? String) ?: (call.arguments as? String)
-                val voice = engine.voices?.firstOrNull { it.name == id }
+                val voice = safeVoices(engine).firstOrNull { it.name == id }
                 if (voice == null || engine.setVoice(voice) != TextToSpeech.SUCCESS) {
                     result.error("VOICE_NOT_FOUND", "Voice id is not available", null)
                 } else {
@@ -248,7 +250,7 @@ class ReaderTtsPlugin :
                     return
                 }
                 val voiceId = args["voiceId"] as? String
-                val voice = if (voiceId != null) engine.voices?.firstOrNull { it.name == voiceId } else null
+                val voice = if (voiceId != null) safeVoices(engine).firstOrNull { it.name == voiceId } else null
                 if (voiceId != null && voice == null) {
                     result.error("VOICE_NOT_FOUND", "Voice id is not available", null)
                     return
@@ -258,12 +260,13 @@ class ReaderTtsPlugin :
                     result.error("INVALID_RATE", "Rate must be finite and greater than zero", null)
                     return
                 }
-                if (locale != null && engine.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) {
+                if (voice != null) {
+                    if (engine.setVoice(voice) != TextToSpeech.SUCCESS) {
+                        result.error("VOICE_NOT_FOUND", "Voice id is not available", null)
+                        return
+                    }
+                } else if (locale != null && engine.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) {
                     result.error("INVALID_LOCALE", "Language is not available", null)
-                    return
-                }
-                if (voice != null && engine.setVoice(voice) != TextToSpeech.SUCCESS) {
-                    result.error("VOICE_NOT_FOUND", "Voice id is not available", null)
                     return
                 }
                 if (rate != null && engine.setSpeechRate(rate) != TextToSpeech.SUCCESS) {
@@ -299,6 +302,7 @@ class ReaderTtsPlugin :
                 } else {
                     activeTtsId = null
                     activeClientId = null
+                    cancelPendingFileSynthesis("TTS_STOPPED", "Speech synthesis was interrupted by live playback")
                     if (engine.stop() != TextToSpeech.SUCCESS) {
                         result.error("stop_failed", "Could not stop previous speech", null)
                     } else {
@@ -384,12 +388,7 @@ class ReaderTtsPlugin :
 
         ++ttsGeneration
         val generation = ttsGeneration
-        pendingFileSynthesis.values.toList().forEach {
-            it.error("TTS_ENGINE_CHANGED", "TTS engine changed during synthesis", null)
-        }
-        pendingFileSynthesis.clear()
-        pendingFileClientIds.clear()
-        pendingFilePaths.clear()
+        cancelPendingFileSynthesis("TTS_ENGINE_CHANGED", "TTS engine changed during synthesis")
         activeTtsId = null
         activeClientId = null
         ttsReady = false
@@ -412,10 +411,14 @@ class ReaderTtsPlugin :
                         selectedTtsEngineName = requested
                         pending?.success(true)
                     } else {
+                        engine.shutdown()
+                        tts = null
                         pending?.error("INIT_FAILED", "Could not attach the TTS listener", null)
                     }
                 } else {
                     ttsInitFailed = true
+                    engine?.shutdown()
+                    tts = null
                     pending?.error("INIT_FAILED", "Requested TTS engine failed to initialize", status)
                 }
             }
@@ -457,6 +460,27 @@ class ReaderTtsPlugin :
         }
     }
 
+    private fun safeVoices(engine: TextToSpeech): Set<Voice> =
+        try {
+            engine.voices ?: emptySet()
+        } catch (_: Exception) {
+            emptySet()
+        }
+
+    private fun cancelPendingFileSynthesis(code: String, message: String) {
+        val pendingResults = pendingFileSynthesis.values.toList()
+        val paths = pendingFilePaths.values.toList()
+        pendingFileSynthesis.clear()
+        pendingFileClientIds.clear()
+        pendingFilePaths.clear()
+        paths.forEach { path ->
+            try {
+                File(path).delete()
+            } catch (_: Exception) {}
+        }
+        pendingResults.forEach { it.error(code, message, null) }
+    }
+
     private fun completeFileSynthesis(
         generation: Int,
         internalId: String,
@@ -469,8 +493,21 @@ class ReaderTtsPlugin :
             val clientId = pendingFileClientIds.remove(internalId)
             val outputPath = pendingFilePaths.remove(internalId)
             if (errorCode == null) {
-                pending.success(mapOf("utteranceId" to clientId, "completed" to true, "path" to outputPath))
+                val file = outputPath?.let { File(it) }
+                if (file != null && file.exists() && file.length() > 44L) {
+                    pending.success(mapOf("utteranceId" to clientId, "completed" to true, "path" to outputPath))
+                } else {
+                    try {
+                        file?.delete()
+                    } catch (_: Exception) {}
+                    pending.error("SYNTHESIS_FAILED", "Synthesized audio file is empty", null)
+                }
             } else {
+                outputPath?.let {
+                    try {
+                        File(it).delete()
+                    } catch (_: Exception) {}
+                }
                 pending.error(errorCode, "TextToSpeech file synthesis failed", nativeCode)
             }
         }
@@ -480,10 +517,7 @@ class ReaderTtsPlugin :
         ++ttsGeneration
         pendingEngineSwitchResult?.error("TTS_DISPOSED", "TextToSpeech engine was disposed", null)
         pendingEngineSwitchResult = null
-        pendingFileSynthesis.values.forEach { it.error("TTS_DISPOSED", "TextToSpeech engine was disposed", null) }
-        pendingFileSynthesis.clear()
-        pendingFileClientIds.clear()
-        pendingFilePaths.clear()
+        cancelPendingFileSynthesis("TTS_DISPOSED", "TextToSpeech engine was disposed")
         activeTtsId = null
         activeClientId = null
         ttsReady = false
@@ -499,7 +533,7 @@ class ReaderTtsPlugin :
     private fun voiceToMap(voice: Voice): Map<String, Any?> = mapOf(
         "id" to voice.name,
         "name" to voice.name,
-        "locale" to voice.locale.toLanguageTag(),
+        "locale" to (voice.locale?.toLanguageTag() ?: ""),
         "quality" to voice.quality,
         "latency" to voice.latency,
         "networkRequired" to voice.isNetworkConnectionRequired

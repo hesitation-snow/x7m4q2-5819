@@ -79,7 +79,7 @@ class ReaderLanguageSegments {
   }
 
   static ReaderSpeechLanguage? _detectScript(String text) {
-    var kana = false, hangul = false;
+    var kana = false, hangul = false, han = false, latin = false;
     for (final rune in text.runes) {
       // Hiragana/Katakana only: the broad CJK punctuation range overlaps
       // punctuation and is not a reliable Japanese-language indicator.
@@ -88,15 +88,22 @@ class ReaderLanguageSegments {
           (rune >= 0x31f0 && rune <= 0x31ff) ||
           (rune >= 0xff66 && rune <= 0xff9d)) {
         kana = true;
-      }
-      if ((rune >= 0xac00 && rune <= 0xd7af) ||
+      } else if ((rune >= 0xac00 && rune <= 0xd7af) ||
           (rune >= 0x1100 && rune <= 0x11ff) ||
           (rune >= 0x3130 && rune <= 0x318f)) {
         hangul = true;
+      } else if ((rune >= 0x3400 && rune <= 0x4dbf) ||
+          (rune >= 0x4e00 && rune <= 0x9fff) ||
+          (rune >= 0xf900 && rune <= 0xfaff)) {
+        han = true;
+      } else if ((rune >= 0x41 && rune <= 0x5a) ||
+          (rune >= 0x61 && rune <= 0x7a)) {
+        latin = true;
       }
     }
     if (kana) return ReaderSpeechLanguage.japanese;
     if (hangul) return ReaderSpeechLanguage.korean;
+    if (!han && latin) return ReaderSpeechLanguage.other;
     return null;
   }
 }

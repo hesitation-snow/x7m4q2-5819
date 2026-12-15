@@ -14,6 +14,7 @@ void main() {
         TapDownDetails(localPosition: const Offset(100, 100)));
     detector.onDoubleTap!();
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     final viewer =
         tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
     expect(viewer.transformationController!.value.getMaxScaleOnAxis(), 2.5);
@@ -21,6 +22,7 @@ void main() {
         isA<NeverScrollableScrollPhysics>());
     detector.onDoubleTap!();
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(viewer.transformationController!.value.getMaxScaleOnAxis(), 1);
     await tester.pumpWidget(const SizedBox());
   });

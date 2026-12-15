@@ -53,8 +53,10 @@ class _FollowListPageState extends State<_FollowListPageBody>
   int _followingSerial = 0;
   int _followersSerial = 0;
   final Set<int> _followActionUids = <int>{};
+  final Set<int> _confirmingUids = <int>{};
   final _session = SessionStamp();
-  final Map<int, bool> _followOverrides = {};
+  final Map<int, bool> _followingOverrides = {};
+  final Map<int, bool> _followersOverrides = {};
   final Map<int, LKFollowUser> _changedUsers = {};
   int _relationRevision = 0;
 
@@ -103,7 +105,7 @@ class _FollowListPageState extends State<_FollowListPageBody>
           context, result.items.map((item) => item.avatar));
       setState(() {
         if (reset) {
-          _followOverrides
+          _followingOverrides
               .removeWhere((uid, _) => !_followActionUids.contains(uid));
           _changedUsers.clear();
           _following.clear();
@@ -111,12 +113,12 @@ class _FollowListPageState extends State<_FollowListPageBody>
         _appendUnique(
             _following,
             result.items
-                .where((user) => _followOverrides[user.uid] != false)
+                .where((user) => _followingOverrides[user.uid] != false)
                 .toList());
         _appendUnique(
             _following,
             _changedUsers.values
-                .where((user) => _followOverrides[user.uid] == true)
+                .where((user) => _followingOverrides[user.uid] == true)
                 .toList());
         _followingPage = result.page;
         if (revision == _relationRevision) _followingTotal = result.total;
@@ -175,7 +177,7 @@ class _FollowListPageState extends State<_FollowListPageBody>
           context, result.items.map((item) => item.avatar));
       setState(() {
         if (reset) {
-          _followOverrides
+          _followersOverrides
               .removeWhere((uid, _) => !_followActionUids.contains(uid));
           _followers.clear();
         }
@@ -183,7 +185,7 @@ class _FollowListPageState extends State<_FollowListPageBody>
             _followers,
             result.items
                 .map((user) => user.copyWith(
-                    followed: _followOverrides[user.uid] ?? user.followed))
+                    followed: _followersOverrides[user.uid] ?? user.followed))
                 .toList());
         _followersPage = result.page;
         _followersTotal = result.total;
@@ -244,12 +246,14 @@ class _FollowListPageState extends State<_FollowListPageBody>
       return;
     }
     final user = users[index];
-    final wasFollowed = _followOverrides[user.uid] ??
+    final wasFollowed = _followingOverrides[user.uid] ??
+        _followersOverrides[user.uid] ??
         (_following.any((item) => item.uid == user.uid) || user.followed);
     if (wasFollowed == change.followed) return;
     setState(() {
       _relationRevision++;
-      _followOverrides[user.uid] = change.followed;
+      _followingOverrides[user.uid] = change.followed;
+      _followersOverrides[user.uid] = change.followed;
       _changedUsers[user.uid] = user.copyWith(followed: change.followed);
       for (var i = 0; i < _followers.length; i++) {
         if (_followers[i].uid == user.uid) {
@@ -266,46 +270,53 @@ class _FollowListPageState extends State<_FollowListPageBody>
   Future<void> _toggleFollow(LKFollowUser user, bool following) async {
     if (!_session.isCurrent ||
         user.uid <= 0 ||
-        _followActionUids.contains(user.uid)) {
+        _followActionUids.contains(user.uid) ||
+        !_confirmingUids.add(user.uid)) {
       return;
     }
-    if (following) {
-      final confirmed =
-          await confirmUnfollowUser(context, nickname: user.nickname);
-      if (!confirmed || !mounted || !_session.isCurrent) return;
-    }
-    setState(() => _followActionUids.add(user.uid));
     try {
-      await LKApi.toggleFollow(user.uid, !following);
-      if (!mounted || !_session.isCurrent) return;
-      setState(() {
-        _relationRevision++;
-        _followOverrides[user.uid] = !following;
-        _changedUsers[user.uid] = user.copyWith(followed: !following);
-        final fanIndex = _followers.indexWhere((item) => item.uid == user.uid);
-        if (fanIndex >= 0) {
-          _followers[fanIndex] =
-              _followers[fanIndex].copyWith(followed: !following);
-        }
-        if (following) {
-          _following.removeWhere((item) => item.uid == user.uid);
-          if (_followingTotal > 0) _followingTotal--;
-        } else {
-          if (!_following.any((item) => item.uid == user.uid)) {
-            _following.insert(0, user.copyWith(followed: true));
+      if (following) {
+        final confirmed =
+            await confirmUnfollowUser(context, nickname: user.nickname);
+        if (!confirmed || !mounted || !_session.isCurrent) return;
+      }
+      setState(() => _followActionUids.add(user.uid));
+      try {
+        await LKApi.toggleFollow(user.uid, !following);
+        if (!mounted || !_session.isCurrent) return;
+        setState(() {
+          _relationRevision++;
+          _followingOverrides[user.uid] = !following;
+          _followersOverrides[user.uid] = !following;
+          _changedUsers[user.uid] = user.copyWith(followed: !following);
+          final fanIndex =
+              _followers.indexWhere((item) => item.uid == user.uid);
+          if (fanIndex >= 0) {
+            _followers[fanIndex] =
+                _followers[fanIndex].copyWith(followed: !following);
           }
-          _followingTotal++;
+          if (following) {
+            _following.removeWhere((item) => item.uid == user.uid);
+            if (_followingTotal > 0) _followingTotal--;
+          } else {
+            if (!_following.any((item) => item.uid == user.uid)) {
+              _following.insert(0, user.copyWith(followed: true));
+            }
+            _followingTotal++;
+          }
+        });
+        showFloatingPrompt(context, following ? '已取消关注' : '已关注');
+      } catch (e) {
+        if (mounted && _session.isCurrent) {
+          showFloatingPrompt(context, '操作失败：$e');
         }
-      });
-      showFloatingPrompt(context, following ? '已取消关注' : '已关注');
-    } catch (e) {
-      if (mounted && _session.isCurrent) {
-        showFloatingPrompt(context, '操作失败：$e');
+      } finally {
+        if (mounted && _session.isCurrent) {
+          setState(() => _followActionUids.remove(user.uid));
+        }
       }
     } finally {
-      if (mounted && _session.isCurrent) {
-        setState(() => _followActionUids.remove(user.uid));
-      }
+      _confirmingUids.remove(user.uid);
     }
   }
 

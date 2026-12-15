@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -247,11 +248,24 @@ class EdgeSpeechClient {
           'Sec-MS-GEC-Version': EdgeProtocol.version,
         },
       );
-      socket = await WebSocket.connect(
+      var connectTimedOut = false;
+      final connectFuture = WebSocket.connect(
         uri.toString(),
         headers: headers(),
         customClient: client,
-      ).timeout(const Duration(seconds: 12));
+      );
+      unawaited(connectFuture.then((ws) {
+        if (connectTimedOut) {
+          unawaited(ws.close().catchError((_) {}));
+        }
+      }, onError: (_) {}));
+      socket = await connectFuture.timeout(
+        const Duration(seconds: 12),
+        onTimeout: () {
+          connectTimedOut = true;
+          throw const EdgeSpeechException('在线音源连接超时，请检查网络后重试');
+        },
+      );
       socket.add(
         'X-Timestamp:${timestamp(now)}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n'
         '{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},'
@@ -265,7 +279,12 @@ class EdgeSpeechClient {
       );
       final audio = BytesBuilder(copy: false);
       var ended = false;
+      final streamWatch = Stopwatch()..start();
+      const maxTotalDuration = Duration(seconds: 30);
       await for (final event in socket.timeout(const Duration(seconds: 25))) {
+        if (streamWatch.elapsed > maxTotalDuration) {
+          throw const EdgeSpeechException('在线语音合成超时，请检查网络后重试');
+        }
         if (event is List<int>) {
           final frame = binaryAudio(event);
           if (frame.path != 'audio') {

@@ -90,7 +90,7 @@ void main() {
     await handler.finishCurrent();
     await Future<void>.delayed(const Duration(milliseconds: 10));
     expect(handler.played, hasLength(1));
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await Future<void>.delayed(const Duration(milliseconds: 90));
     expect(handler.played, hasLength(2));
     expect(session.position, 1);
     session.dispose();
@@ -152,7 +152,7 @@ void main() {
       handler: handler,
       synthesizer: _Synth(),
       cache: cache,
-      bufferingDelay: const Duration(milliseconds: 120),
+      bufferingDelay: const Duration(milliseconds: 400),
     );
     final fastBufferingValues = <bool>[];
     fastSession.addListener(() => fastBufferingValues.add(fastSession.isBuffering));

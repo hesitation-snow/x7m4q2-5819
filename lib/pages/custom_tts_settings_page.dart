@@ -266,9 +266,14 @@ class _CustomTtsSettingsPageState extends State<CustomTtsSettingsPage> {
         errors['name'] = '请填写便于识别的显示名称。';
       }
     }
-    if (_authMode != CustomTtsAuthMode.none &&
-        (_credential.text.contains('\r') || _credential.text.contains('\n'))) {
-      errors['credential'] = '密钥 / Token 应为单行文本。';
+    if (_authMode != CustomTtsAuthMode.none) {
+      if (_credential.text.contains('\r') || _credential.text.contains('\n')) {
+        errors['credential'] = '密钥 / Token 应为单行文本。';
+      } else if (saving &&
+          _baselineConfig == null &&
+          _draftCredential == null) {
+        errors['credential'] = '请填写密钥 / Token。';
+      }
     }
     setState(() {
       _fieldErrors
@@ -498,7 +503,7 @@ class _CustomTtsSettingsPageState extends State<CustomTtsSettingsPage> {
       _locale,
       _credential,
     ]) {
-      controller.removeListener(_invalidateVoiceCatalog);
+      controller.removeListener(_onCatalogControllerChanged);
     }
     for (final controller in [
       _endpoint,

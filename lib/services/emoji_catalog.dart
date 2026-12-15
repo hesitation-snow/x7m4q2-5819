@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show ValueNotifier;
+
 import '../api/lk_api.dart';
 import '../api/models.dart';
 
@@ -8,7 +10,9 @@ class YomiruEmojiCatalog {
   static List<LKEmojiGroup> _groups = const [];
   static Map<String, String> _urls = const {};
   static Future<List<LKEmojiGroup>>? _loading;
+  static final ValueNotifier<int> revision = ValueNotifier<int>(0);
 
+  static bool get loaded => _groups.isNotEmpty;
   static List<LKEmojiGroup> get groups => _groups;
   static Map<String, String> get urls => _urls;
 
@@ -38,6 +42,7 @@ class YomiruEmojiCatalog {
     }
     _groups = List<LKEmojiGroup>.unmodifiable(groups);
     _urls = Map<String, String>.unmodifiable(urls);
+    revision.value++;
     return _groups;
   }
 }

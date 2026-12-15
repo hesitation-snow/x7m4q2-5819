@@ -172,9 +172,26 @@ class _MedalCenterPageState extends State<_MedalCenterPageBody> {
     }
     setState(() => _busy.add(medal.medalId));
     try {
-      await LKApi.toggleMedal(medal.medalId, !medal.equipped);
+      final nextEquipped = !medal.equipped;
+      await LKApi.toggleMedal(medal.medalId, nextEquipped);
       if (mounted && _session.isCurrent) {
-        showLkSnackBar(context, medal.equipped ? '已取下' : '已佩戴',
+        final updated = [
+          for (final item in _medals)
+            if (item.medalId == medal.medalId)
+              LKMedal(
+                medalId: item.medalId,
+                name: item.name,
+                image: item.image,
+                equipped: nextEquipped,
+                isTask: item.isTask,
+              )
+            else
+              item,
+        ];
+        _writeMemorySnapshot(updated);
+        setState(() => _medals = updated);
+        LKClient.profileRefreshRev.value++;
+        showLkSnackBar(context, nextEquipped ? '已佩戴' : '已取下',
             tone: LkNoticeTone.success);
         await _load();
       }

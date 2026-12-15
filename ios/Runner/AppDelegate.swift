@@ -45,6 +45,10 @@ import UIKit
             result(FlutterError(code: "NO_VIEW_CONTROLLER", message: "Cannot find presenting view controller", details: nil))
             return
           }
+          guard presentingVC.presentedViewController == nil else {
+            result(FlutterError(code: "PRESENTATION_BUSY", message: "Another presentation is already active", details: nil))
+            return
+          }
 
           let delegate = DocumentPickerDelegate(result: result) { [weak self] in
             self?.documentPickerDelegate = nil
@@ -59,6 +63,7 @@ import UIKit
           }
           picker.delegate = delegate
           picker.modalPresentationStyle = .formSheet
+          picker.presentationController?.delegate = delegate
           if let popover = picker.popoverPresentationController {
             popover.sourceView = presentingVC.view
             popover.sourceRect = CGRect(x: presentingVC.view.bounds.midX, y: presentingVC.view.bounds.midY, width: 0, height: 0)
@@ -91,7 +96,17 @@ import UIKit
   private func topViewController() -> UIViewController? {
     var rootVC: UIViewController?
     let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-    for scene in scenes {
+    let orderedScenes = scenes.sorted { lhs, rhs in
+      func rank(_ state: UIScene.ActivationState) -> Int {
+        switch state {
+        case .foregroundActive: return 0
+        case .foregroundInactive: return 1
+        default: return 2
+        }
+      }
+      return rank(lhs.activationState) < rank(rhs.activationState)
+    }
+    for scene in orderedScenes {
       if let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first {
         rootVC = window.rootViewController
         break
@@ -105,7 +120,7 @@ import UIKit
   }
 }
 
-class DocumentPickerDelegate: NSObject, UIDocumentPickerDelegate {
+class DocumentPickerDelegate: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
   private var result: FlutterResult?
   private var completion: (() -> Void)?
 
@@ -114,16 +129,24 @@ class DocumentPickerDelegate: NSObject, UIDocumentPickerDelegate {
     self.completion = completion
   }
 
-  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-    result?(true)
+  private func finish(saved: Bool) {
+    guard result != nil || completion != nil else { return }
+    result?(saved)
     result = nil
     completion?()
+    completion = nil
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    finish(saved: true)
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-    result?(false)
-    result = nil
-    completion?()
+    finish(saved: false)
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    finish(saved: false)
   }
 }
 
@@ -141,6 +164,8 @@ private final class ReaderTtsHandler: NSObject, AVSpeechSynthesizerDelegate {
 
   private var activeLiveUtteranceId: String?
   private var utteranceIds: [ObjectIdentifier: String] = [:]
+  private var liveUtterances: [ObjectIdentifier: AVSpeechUtterance] = [:]
+  private var audioSessionActivated = false
   private var activeSynthesisJob: FileSynthesisJob?
 
   init(channel: FlutterMethodChannel) {
@@ -148,6 +173,47 @@ private final class ReaderTtsHandler: NSObject, AVSpeechSynthesizerDelegate {
     super.init()
     self.liveSynthesizer.delegate = self
     self.liveSynthesizer.usesApplicationAudioSession = true
+    let center = NotificationCenter.default
+    center.addObserver(
+      self,
+      selector: #selector(handleAudioInterruption(_:)),
+      name: AVAudioSession.interruptionNotification,
+      object: AVAudioSession.sharedInstance()
+    )
+    center.addObserver(
+      self,
+      selector: #selector(handleAudioRouteChange(_:)),
+      name: AVAudioSession.routeChangeNotification,
+      object: AVAudioSession.sharedInstance()
+    )
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
+
+  @objc private func handleAudioInterruption(_ notification: Notification) {
+    guard let info = notification.userInfo,
+          let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+          let type = AVAudioSession.InterruptionType(rawValue: rawType),
+          type == .began else {
+      return
+    }
+    runOnMain { [weak self] in
+      self?.stopAll()
+    }
+  }
+
+  @objc private func handleAudioRouteChange(_ notification: Notification) {
+    guard let info = notification.userInfo,
+          let rawReason = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
+          let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason),
+          reason == .oldDeviceUnavailable else {
+      return
+    }
+    runOnMain { [weak self] in
+      self?.stopAll()
+    }
   }
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -245,7 +311,9 @@ private final class ReaderTtsHandler: NSObject, AVSpeechSynthesizerDelegate {
     let utterance = AVSpeechUtterance(string: text)
     utterance.voice = resolveVoice(locale: nil, voiceId: nil)
     utterance.rate = mapSpeechRate(selectedRate)
-    utteranceIds[ObjectIdentifier(utterance)] = utteranceId
+    let key = ObjectIdentifier(utterance)
+    liveUtterances[key] = utterance
+    utteranceIds[key] = utteranceId
     activeLiveUtteranceId = utteranceId
     liveSynthesizer.speak(utterance)
     result([
@@ -390,9 +458,21 @@ private final class ReaderTtsHandler: NSObject, AVSpeechSynthesizerDelegate {
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.playback, mode: .spokenAudio, options: [])
       try session.setActive(true)
+      audioSessionActivated = true
     } catch {
       // Ignore session activation failures on simulator or restricted states.
     }
+  }
+
+  private func deactivateAudioSessionIfIdle() {
+    guard audioSessionActivated,
+          activeLiveUtteranceId == nil,
+          !liveSynthesizer.isSpeaking,
+          !liveSynthesizer.isPaused else {
+      return
+    }
+    audioSessionActivated = false
+    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
   }
 
   private func stopLiveSynthesizer() {
@@ -403,9 +483,14 @@ private final class ReaderTtsHandler: NSObject, AVSpeechSynthesizerDelegate {
       liveSynthesizer.stopSpeaking(at: .immediate)
     }
     if !wasActive, let id = previousId {
-      utteranceIds = utteranceIds.filter { $0.value != id }
+      let removedKeys = utteranceIds.filter { $0.value == id }.map(\.key)
+      for key in removedKeys {
+        utteranceIds.removeValue(forKey: key)
+        liveUtterances.removeValue(forKey: key)
+      }
       sendEvent("onStopped", arguments: ["utteranceId": id])
     }
+    deactivateAudioSessionIfIdle()
   }
 
   private func sortedVoices() -> [AVSpeechSynthesisVoice] {
@@ -540,14 +625,16 @@ private final class ReaderTtsHandler: NSObject, AVSpeechSynthesizerDelegate {
     guard synthesizer === liveSynthesizer else { return }
     let key = ObjectIdentifier(utterance)
     runOnMain { [weak self] in
-      guard let self = self,
-            let id = self.utteranceIds.removeValue(forKey: key) else {
+      guard let self = self else { return }
+      self.liveUtterances.removeValue(forKey: key)
+      guard let id = self.utteranceIds.removeValue(forKey: key) else {
         return
       }
       if self.activeLiveUtteranceId == id {
         self.activeLiveUtteranceId = nil
       }
       self.sendEvent("onComplete", arguments: ["utteranceId": id])
+      self.deactivateAudioSessionIfIdle()
     }
   }
 
@@ -555,14 +642,16 @@ private final class ReaderTtsHandler: NSObject, AVSpeechSynthesizerDelegate {
     guard synthesizer === liveSynthesizer else { return }
     let key = ObjectIdentifier(utterance)
     runOnMain { [weak self] in
-      guard let self = self,
-            let id = self.utteranceIds.removeValue(forKey: key) else {
+      guard let self = self else { return }
+      self.liveUtterances.removeValue(forKey: key)
+      guard let id = self.utteranceIds.removeValue(forKey: key) else {
         return
       }
       if self.activeLiveUtteranceId == id {
         self.activeLiveUtteranceId = nil
       }
       self.sendEvent("onStopped", arguments: ["utteranceId": id])
+      self.deactivateAudioSessionIfIdle()
     }
   }
 }
@@ -743,6 +832,7 @@ private final class FileSynthesisJob: NSObject, AVSpeechSynthesizerDelegate {
   private func completeIfReady() {
     guard !finished else { return }
     finished = true
+    synthesizer.stopSpeaking(at: .immediate)
     synthesizer.delegate = nil
     audioFile = nil
 
