@@ -3132,47 +3132,56 @@ class _MyTabState extends State<MyTab> {
 
   Widget _headerMedalStrip(List<LKMedal> medals) {
     final scheme = Theme.of(context).colorScheme;
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: medals.map((medal) {
-          final imageUrl = normalizeMedalImageUrl(medal.image);
-          final imageProvider = YomiruMedalCache.providerOrNull(imageUrl);
-          final avatar = CircleAvatar(
-            radius: 16,
-            backgroundColor: scheme.surfaceContainerHighest,
-            backgroundImage: imageProvider,
-            child: imageProvider == null
-                ? const Icon(Icons.military_tech, size: 18)
-                : null,
-          );
-          return Tooltip(
-            message: medal.name,
-            child: Semantics(
-              button: true,
-              label: medal.name.isEmpty ? '勋章' : medal.name,
-              child: GestureDetector(
-                onTap: () => _showMedalName(medal.name),
-                child: Container(
-                  padding: const EdgeInsets.all(1.5),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: medal.equipped
-                          ? scheme.primary.withValues(alpha: 0.72)
-                          : Colors.transparent,
-                      width: 1.5,
+    return SizedBox(
+      width: double.infinity,
+      child: SingleChildScrollView(
+        key: const ValueKey('my-tab-medal-strip'),
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            for (var i = 0; i < medals.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              Builder(builder: (_) {
+                final medal = medals[i];
+                final imageUrl = normalizeMedalImageUrl(medal.image);
+                final imageProvider = YomiruMedalCache.providerOrNull(imageUrl);
+                final avatar = CircleAvatar(
+                  radius: 16,
+                  backgroundColor: scheme.surfaceContainerHighest,
+                  backgroundImage: imageProvider,
+                  child: imageProvider == null
+                      ? const Icon(Icons.military_tech, size: 18)
+                      : null,
+                );
+                return Tooltip(
+                  message: medal.name,
+                  child: Semantics(
+                    button: true,
+                    label: medal.name.isEmpty ? '勋章' : medal.name,
+                    child: GestureDetector(
+                      onTap: () => _showMedalName(medal.name),
+                      child: Container(
+                        padding: const EdgeInsets.all(1.5),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: medal.equipped
+                                ? scheme.primary.withValues(alpha: 0.72)
+                                : Colors.transparent,
+                            width: 1.5,
+                          ),
+                        ),
+                        child: avatar,
+                      ),
                     ),
                   ),
-                  child: avatar,
-                ),
-              ),
-            ),
-          );
-        }).toList(),
+                );
+              }),
+            ],
+          ],
+        ),
       ),
     );
   }

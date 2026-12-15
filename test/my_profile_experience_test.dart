@@ -243,12 +243,31 @@ void main() {
       expect(find.byTooltip(name), findsOneWidget);
     }
 
-    final wrap = tester.widget<Wrap>(find.byType(Wrap).first);
-    final actualNames = wrap.children
-        .whereType<Tooltip>()
-        .map((tooltip) => tooltip.message)
+    final stripFinder = find.byKey(const ValueKey('my-tab-medal-strip'));
+    expect(stripFinder, findsOneWidget);
+    final strip = tester.widget<SingleChildScrollView>(stripFinder);
+    expect(strip.scrollDirection, Axis.horizontal);
+
+    final row = tester.widget<Row>(find.descendant(
+      of: stripFinder,
+      matching: find.byType(Row),
+    ));
+    final actualNames = row.children
+        .whereType<Builder>()
+        .map((builder) {
+          final tooltip = find.descendant(
+            of: find.byWidget(builder),
+            matching: find.byType(Tooltip),
+          );
+          return tester.widget<Tooltip>(tooltip).message;
+        })
         .toList();
     expect(actualNames, expectedOrder);
+
+    final firstTop = tester.getTopLeft(find.byTooltip(expectedOrder.first)).dy;
+    for (final name in expectedOrder.skip(1)) {
+      expect(tester.getTopLeft(find.byTooltip(name)).dy, closeTo(firstTop, 0.01));
+    }
 
     final equippedRect = tester.getRect(find.byTooltip('已佩戴一'));
     final unequippedRect = tester.getRect(find.byTooltip('未佩戴一'));
@@ -258,6 +277,70 @@ void main() {
     await tester.tap(find.byTooltip('未佩戴三'));
     await tester.pump();
     expect(find.text('未佩戴三'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('my profile medal strip scrolls horizontally without wrapping',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    LKClient.shared.session
+      ..securityKey = 'test-session'
+      ..uid = 42;
+    LKApi.client = LKClient.forTesting(httpClient: MockClient((request) async {
+      final path = request.url.path;
+      final Map<String, dynamic> data;
+      if (path.contains('my-home-v1')) {
+        data = {
+          'profile': {'uid': 42, 'nickname': '测试用户'}
+        };
+      } else if (path.contains('my-medals-v1')) {
+        data = {
+          'list': [
+            for (var i = 1; i <= 10; i++)
+              {
+                'medal_id': i,
+                'name': '勋章 $i',
+                'image': '',
+                'equipped': i <= 3,
+              },
+          ],
+        };
+      } else {
+        data = <String, dynamic>{};
+      }
+      return http.Response(jsonEncode({'code': 0, 'data': data}), 200,
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    }));
+
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: MyTab())));
+    await tester.pumpAndSettle();
+
+    final stripFinder = find.byKey(const ValueKey('my-tab-medal-strip'));
+    expect(stripFinder, findsOneWidget);
+    final firstMedal = find.byTooltip('勋章 1');
+    final lastMedal = find.byTooltip('勋章 10');
+    final firstTop = tester.getTopLeft(firstMedal).dy;
+    for (var i = 2; i <= 10; i++) {
+      expect(tester.getTopLeft(find.byTooltip('勋章 $i')).dy,
+          closeTo(firstTop, 0.01));
+    }
+
+    expect(tester.getRect(lastMedal).right,
+        greaterThan(tester.getRect(stripFinder).right));
+
+    await tester.drag(stripFinder, const Offset(-300, 0));
+    await tester.pumpAndSettle();
+
+    expect(tester.getRect(lastMedal).right,
+        lessThanOrEqualTo(tester.getRect(stripFinder).right));
+    await tester.tap(lastMedal);
+    await tester.pump();
+    expect(find.text('勋章 10'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await tester.pump(const Duration(seconds: 3));
   });
 }
