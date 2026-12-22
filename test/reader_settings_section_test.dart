@@ -16,6 +16,7 @@ void main() {
         await tester.tap(find.text('排版'));
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('加粗'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('加粗'));
         await tester.pumpAndSettle();
         expect((await ReaderPrefs.loadAll()).typography.bold, isTrue);
