@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/crash_log_service.dart';
+
 Object? _decodeUtf8Json(Uint8List bytes) => jsonDecode(utf8.decode(bytes));
 
 /// 接口异常(code != 0 / HTTP 错误 / 网络错误)
@@ -42,6 +44,54 @@ class LKClient {
   @visibleForTesting
   LKClient.forTesting({required http.Client httpClient}) : _http = httpClient;
   static final LKClient shared = LKClient._();
+
+  static const String _cloudflareChallengeMessage =
+      '站点触发安全验证（Cloudflare），请稍后重试或运行网络诊断';
+
+  static int _parseApiCode(Object? raw) {
+    if (raw is num) return raw.toInt();
+    if (raw is String) {
+      final trimmed = raw.trim();
+      final asInt = int.tryParse(trimmed);
+      if (asInt != null) return asInt;
+      final asDouble = double.tryParse(trimmed);
+      if (asDouble != null && asDouble.isFinite) return asDouble.toInt();
+    }
+    return -1;
+  }
+
+  static bool _isCloudflareChallengeResponse(
+    int statusCode,
+    Map<String, String> headers,
+    List<int> bodyBytes,
+  ) {
+    String? header(String name) {
+      for (final entry in headers.entries) {
+        if (entry.key.toLowerCase() == name) return entry.value;
+      }
+      return null;
+    }
+
+    final mitigated = (header('cf-mitigated') ?? '').toLowerCase();
+    if (mitigated.contains('challenge')) return true;
+
+    final server = (header('server') ?? '').toLowerCase();
+    final hasCfSignal = server.contains('cloudflare') || header('cf-ray') != null;
+    if (!hasCfSignal) return false;
+
+    final contentType = (header('content-type') ?? '').toLowerCase();
+    final isHtml = contentType.contains('text/html') || contentType.isEmpty;
+    if (!isHtml && statusCode == 200) return false;
+
+    final sampleLen = bodyBytes.length > 4096 ? 4096 : bodyBytes.length;
+    final bodyLower =
+        utf8.decode(bodyBytes.sublist(0, sampleLen), allowMalformed: true)
+            .toLowerCase();
+    return bodyLower.contains('just a moment') ||
+        bodyLower.contains('cf-browser-verification') ||
+        bodyLower.contains('challenge-platform') ||
+        bodyLower.contains('attention required! | cloudflare');
+  }
 
   /// 已由服务器确认的关注变更，供仍在导航栈内的资料卡同步状态。
   static final followChanged =
@@ -195,12 +245,20 @@ class LKClient {
                   headers: _headers, body: jsonEncode(body))
               .timeout(requestTimeout);
         } on TimeoutException {
+          CrashLogService.instance.recordNetworkBreadcrumb(
+            path: path,
+            reason: 'timeout',
+          );
           final fallback = validCachedFallback();
           if (fallback != null) {
             return fallback;
           }
           throw LKException(-1, '连接超时，请检查网络后重试');
         } catch (_) {
+          CrashLogService.instance.recordNetworkBreadcrumb(
+            path: path,
+            reason: 'network_error',
+          );
           final fallback = validCachedFallback();
           if (fallback != null) {
             return fallback;
@@ -221,6 +279,17 @@ class LKClient {
       if (resp.statusCode >= 400) {
         // 不记录响应正文:错误响应可能包含账号信息或服务端回显内容。
         debugPrint('LKHTTP status=${resp.statusCode} path=$path');
+        final isCfChallenge = _isCloudflareChallengeResponse(
+          resp.statusCode,
+          resp.headers,
+          resp.bodyBytes,
+        );
+        CrashLogService.instance.recordNetworkBreadcrumb(
+          path: path,
+          statusCode: resp.statusCode,
+          reason: isCfChallenge ? 'cloudflare_challenge' : 'http_error',
+          contentType: resp.headers['content-type'],
+        );
         if (resp.statusCode >= 500) {
           final fallback = validCachedFallback();
           if (fallback != null) {
@@ -230,7 +299,12 @@ class LKClient {
         if (resp.statusCode == 401) {
           await expireSessionIfCurrent(requestSecurityKey);
         }
-        throw LKException(resp.statusCode, _httpStatusMessage(resp.statusCode));
+        throw LKException(
+          resp.statusCode,
+          isCfChallenge
+              ? _cloudflareChallengeMessage
+              : _httpStatusMessage(resp.statusCode),
+        );
       }
       final Object? obj;
       try {
@@ -238,10 +312,31 @@ class LKClient {
             ? await compute(_decodeUtf8Json, resp.bodyBytes)
             : jsonDecode(utf8.decode(resp.bodyBytes));
       } catch (_) {
+        final isCfChallenge = _isCloudflareChallengeResponse(
+          resp.statusCode,
+          resp.headers,
+          resp.bodyBytes,
+        );
+        CrashLogService.instance.recordNetworkBreadcrumb(
+          path: path,
+          statusCode: resp.statusCode,
+          reason: isCfChallenge ? 'cloudflare_challenge' : 'invalid_json',
+          contentType: resp.headers['content-type'],
+        );
+        if (isCfChallenge) {
+          throw LKException(403, _cloudflareChallengeMessage);
+        }
         throw LKException(-1, '响应解析失败');
       }
-      if (obj is! Map<String, dynamic>) throw LKException(-1, '响应格式错误');
-      final code = (obj['code'] as num?)?.toInt() ?? -1;
+      if (obj is! Map<String, dynamic>) {
+        CrashLogService.instance.recordNetworkBreadcrumb(
+          path: path,
+          statusCode: resp.statusCode,
+          reason: 'unexpected_root_${obj.runtimeType}',
+        );
+        throw LKException(-1, '响应格式错误');
+      }
+      final code = _parseApiCode(obj['code']);
       if (code != 0) {
         final msg = _extractMessage([
           obj['message'],
@@ -260,6 +355,11 @@ class LKClient {
       if (accessErrorMessage != null) {
         throw LKException(403, accessErrorMessage, accessRestricted: true);
       }
+      CrashLogService.instance.recordNetworkBreadcrumb(
+        path: path,
+        statusCode: resp.statusCode,
+        reason: 'unexpected_data_${data.runtimeType}',
+      );
       throw LKException(-1, '响应格式错误');
     }
 
@@ -691,7 +791,7 @@ class LKClient {
       throw LKException(-1, '响应解析失败');
     }
     if (decoded is! Map<String, dynamic>) throw LKException(-1, '响应格式错误');
-    final code = (decoded['code'] as num?)?.toInt() ?? -1;
+    final code = _parseApiCode(decoded['code']);
     if (code != 0) {
       if (code == 8) await expireSessionIfCurrent(key);
       final dataMsg = _extractMessage(decoded['data']);
@@ -742,7 +842,7 @@ class LKClient {
       throw LKException(-1, '响应解析失败');
     }
     if (obj is! Map<String, dynamic>) throw LKException(-1, '响应格式错误');
-    final code = (obj['code'] as num?)?.toInt() ?? -1;
+    final code = _parseApiCode(obj['code']);
     if (code != 0) {
       final dataMsg = _extractMessage(obj['data']);
       final topMsg = _extractMessage(obj['message'] ?? obj['msg']);

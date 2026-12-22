@@ -19,6 +19,9 @@ class ReaderTypographySheet extends StatefulWidget {
   final ValueChanged<ReaderTypography> onPreviewChange;
   final ValueChanged<ReaderTypography> onCommit;
   final VoidCallback? onPickTextColor;
+  final String? fontFamily;
+  final String fontLabel;
+  final VoidCallback? onManageFonts;
 
   const ReaderTypographySheet({
     super.key,
@@ -34,6 +37,9 @@ class ReaderTypographySheet extends StatefulWidget {
     required this.onPreviewChange,
     required this.onCommit,
     this.onPickTextColor,
+    this.fontFamily,
+    this.fontLabel = '系统默认',
+    this.onManageFonts,
   });
 
   @override
@@ -111,6 +117,51 @@ class ReaderTypographySheetState extends State<ReaderTypographySheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (widget.onManageFonts != null) ...[
+                      InkWell(
+                        key: const ValueKey('reader-typography-font-row'),
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: widget.onManageFonts,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Row(
+                            children: [
+                              const AppSettingIcon(
+                                  Icons.font_download_outlined),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('阅读字体',
+                                        style: theme.textTheme.titleSmall),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      widget.fontLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Divider(
+                        height: 16,
+                        thickness: 0.5,
+                        color: scheme.outlineVariant.withValues(alpha: 0.22),
+                      ),
+                    ],
                     Text('字重', style: theme.textTheme.titleSmall),
                     const SizedBox(height: 6),
                     Text('仅调整阅读正文；部分字体的档位差异可能不明显',
@@ -519,6 +570,7 @@ class ReaderTypographySheetState extends State<ReaderTypographySheet> {
   /// 顶部实时排版预览卡片
   Widget _buildPreviewCard(ColorScheme scheme) {
     final textStyle = TextStyle(
+      fontFamily: widget.fontFamily,
       fontSize: _fontSize.clamp(13.0, 18.0),
       height: _current.lineHeight,
       fontWeight: _current.weight.fontWeight,

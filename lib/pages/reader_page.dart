@@ -47,7 +47,9 @@ import '../services/custom_ssml_tts.dart';
 import 'custom_tts_settings_page.dart';
 import '../services/reader_audio_handler.dart';
 import '../services/reader_audio_bootstrap.dart';
+import '../services/reader_font_service.dart';
 import '../services/reader_tts_preferences.dart';
+import '../widgets/reader_font_sheet.dart';
 import '../widgets/reader_listening_sheet.dart';
 import '../widgets/tts_settings_sections.dart';
 import 'comments_page.dart';
@@ -555,6 +557,9 @@ class _ReaderPageState extends State<ReaderPage>
     _sc.addListener(_onScroll);
     LKStore.enhancedContentStyleEnabled
         .addListener(_onEnhancedContentStyleChanged);
+    ReaderFontService.instance.activeFontFamily
+        .addListener(_onReaderFontChanged);
+    unawaited(ReaderFontService.instance.ensureLoaded());
     _prefsReady = _loadPrefs();
     LKClient.sessionRev.addListener(_onAccountChanged);
     ReaderTtsPreferences.revision.addListener(_onTtsPreferencesRevision);
@@ -723,6 +728,35 @@ class _ReaderPageState extends State<ReaderPage>
         restore: _progress,
         restorePosition: true,
         savedPosition: currentAnchor);
+  }
+
+  void _onReaderFontChanged() {
+    if (!mounted) return;
+    _scrollLayouts.clear();
+    _scrollLayoutIndexKey = '';
+    _pageLayouts.clear();
+    _pagedKey = null;
+    if (_detail != null) {
+      final currentAnchor =
+          _positionController.value ?? _anchorForProgress(_progress);
+      setState(() {
+        if (_paged) {
+          final transitionId = _positionController.beginTransition();
+          _pendingPositionTransitionId = transitionId;
+          _pendingPagedAnchor = currentAnchor;
+        }
+      });
+      if (!_paged && _sc.hasClients) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_paged && _sc.hasClients) {
+            unawaited(_restoreScrollAnchor(currentAnchor,
+                animate: false, retainAnchor: true));
+          }
+        });
+      }
+    } else {
+      setState(() {});
+    }
   }
 
   void _onScroll() {
@@ -1509,6 +1543,8 @@ class _ReaderPageState extends State<ReaderPage>
     FocusManager.instance.removeListener(_syncVolumeKeys);
     LKStore.enhancedContentStyleEnabled
         .removeListener(_onEnhancedContentStyleChanged);
+    ReaderFontService.instance.activeFontFamily
+        .removeListener(_onReaderFontChanged);
     _volumeKeys.dispose();
     // 让所有未完成的异步恢复回调失效，避免在 PositionController 已经
     // dispose 后仍然提交位置。
@@ -5666,6 +5702,14 @@ class _ReaderPageState extends State<ReaderPage>
                               backgroundColor: _bgColor,
                               linkColor: _linkColor,
                               isDark: isDark,
+                              fontFamily: ReaderFontService
+                                  .instance.activeFontFamily.value,
+                              fontLabel:
+                                  ReaderFontService.instance.activeFontLabel,
+                              onManageFonts: () async {
+                                await showReaderFontSheet(context);
+                                if (sheetCtx.mounted) setSheet(() {});
+                              },
                               onPickTextColor: () async {
                                 final result = await showReaderTextColorDialog(
                                   context: context,
@@ -7145,6 +7189,7 @@ class _ReaderPageState extends State<ReaderPage>
   TextStyle get _bodyTextStyle => resolveStructuredTextStyle(
       context,
       TextStyle(
+          fontFamily: ReaderFontService.instance.activeFontFamily.value,
           fontSize: _fontSize,
           height: _typography.lineHeight,
           fontWeight: _typography.weight.fontWeight,

@@ -548,6 +548,16 @@ class LKStore {
         ..nickname = hasCredentials ? (p.getString('nickname') ?? '') : ''
         ..avatar = hasCredentials ? (p.getString('avatar') ?? '') : '';
     }
+    _applyPreferencesFromStorage(p);
+  }
+
+  /// 仅重新从 SharedPreferences 同步非敏感偏好到内存 ValueNotifier，不触碰安全存储与登录会话。
+  static Future<void> reloadPreferencesOnly() async {
+    final p = await SharedPreferences.getInstance();
+    _applyPreferencesFromStorage(p);
+  }
+
+  static void _applyPreferencesFromStorage(SharedPreferences p) {
     themeMode.value = _parseTheme(p.getString('theme_mode'));
     pureBlackDark.value = p.getBool('pure_black_dark') ?? false;
     themeSeedColor.value = p.getInt('theme_seed_color');

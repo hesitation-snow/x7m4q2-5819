@@ -9,12 +9,14 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.view.KeyEvent
 import androidx.core.view.WindowCompat
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.UUID
 
 class MainActivity : AudioServiceActivity() {
     private var readerChannel: MethodChannel? = null
@@ -28,6 +30,9 @@ class MainActivity : AudioServiceActivity() {
     private var pendingSaveResult: MethodChannel.Result? = null
     private var pendingSourceFilePath: String? = null
     private val REQUEST_CODE_SAVE_EPUB = 10091
+    private var pendingPickResult: MethodChannel.Result? = null
+    private var pendingPickMaxBytes: Long = 50L * 1024L * 1024L
+    private val REQUEST_CODE_PICK_FILE = 10092
     @Volatile
     private var engineActive = false
 
@@ -104,6 +109,35 @@ class MainActivity : AudioServiceActivity() {
                         pendingSourceFilePath = null
                         result.error("ACTIVITY_NOT_FOUND", e.message, null)
                     }
+                } else if (call.method == "pickFile") {
+                    if (pendingPickResult != null) {
+                        result.error("PICK_IN_PROGRESS", "Another file selection is already in progress", null)
+                        return@setMethodCallHandler
+                    }
+                    val maxBytes = (call.argument<Number>("maxBytes"))?.toLong()
+                        ?.coerceIn(1024L, 100L * 1024L * 1024L)
+                        ?: (50L * 1024L * 1024L)
+                    val mimeTypes = (call.argument<List<*>>("mimeTypes"))
+                        ?.mapNotNull { it as? String }
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotEmpty() }
+                        ?: emptyList()
+                    pendingPickResult = result
+                    pendingPickMaxBytes = maxBytes
+
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        if (mimeTypes.isNotEmpty()) {
+                            putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
+                        }
+                    }
+                    try {
+                        startActivityForResult(intent, REQUEST_CODE_PICK_FILE)
+                    } catch (e: Exception) {
+                        pendingPickResult = null
+                        result.error("ACTIVITY_NOT_FOUND", e.message, null)
+                    }
                 } else {
                     result.notImplemented()
                 }
@@ -165,6 +199,84 @@ class MainActivity : AudioServiceActivity() {
             } else {
                 result?.success(false)
             }
+        } else if (requestCode == REQUEST_CODE_PICK_FILE) {
+            val result = pendingPickResult
+            val maxBytes = pendingPickMaxBytes
+            pendingPickResult = null
+
+            val sourceUri = data?.data
+            if (resultCode == Activity.RESULT_OK && sourceUri != null) {
+                val resolver = contentResolver
+                val pickDir = File(cacheDir, "picked_files")
+                Thread {
+                    var outFile: File? = null
+                    try {
+                        if (!pickDir.exists()) pickDir.mkdirs()
+                        var displayName = "picked_file"
+                        try {
+                            resolver.query(sourceUri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                                if (cursor.moveToFirst()) {
+                                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                    if (idx >= 0) {
+                                        val candidate = cursor.getString(idx)
+                                        if (!candidate.isNullOrBlank()) {
+                                            displayName = candidate
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {}
+                        val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(64).ifEmpty { "file" }
+                        outFile = File(pickDir, "${UUID.randomUUID()}_$safeName")
+                        val input = resolver.openInputStream(sourceUri)
+                        if (input == null) {
+                            if (engineActive) {
+                                mainHandler.post {
+                                    result?.error("PICK_FAILED", "Could not open selected file", null)
+                                }
+                            }
+                            return@Thread
+                        }
+                        var total = 0L
+                        input.use { stream ->
+                            outFile.outputStream().use { output ->
+                                val buf = ByteArray(16384)
+                                while (true) {
+                                    val read = stream.read(buf)
+                                    if (read < 0) break
+                                    total += read
+                                    if (total > maxBytes) {
+                                        throw IllegalStateException("FILE_TOO_LARGE")
+                                    }
+                                    output.write(buf, 0, read)
+                                }
+                            }
+                        }
+                        val finalPath = outFile.path
+                        if (engineActive) {
+                            mainHandler.post {
+                                result?.success(
+                                    mapOf(
+                                        "path" to finalPath,
+                                        "name" to displayName,
+                                        "size" to total
+                                    )
+                                )
+                            }
+                        }
+                    } catch (e: Exception) {
+                        try { outFile?.delete() } catch (_: Exception) {}
+                        if (engineActive) {
+                            mainHandler.post {
+                                val code = if (e.message == "FILE_TOO_LARGE") "FILE_TOO_LARGE" else "PICK_FAILED"
+                                result?.error(code, e.message, null)
+                            }
+                        }
+                    }
+                }.start()
+            } else {
+                result?.success(null)
+            }
         }
     }
 
@@ -225,6 +337,8 @@ class MainActivity : AudioServiceActivity() {
         pendingSaveResult?.error("ACTIVITY_DESTROYED", "Activity engine was cleaned up before save completed", null)
         pendingSaveResult = null
         pendingSourceFilePath = null
+        pendingPickResult?.error("ACTIVITY_DESTROYED", "Activity engine was cleaned up before file selection completed", null)
+        pendingPickResult = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 }

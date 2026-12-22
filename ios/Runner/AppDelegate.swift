@@ -1,10 +1,14 @@
 import AVFoundation
 import Flutter
 import UIKit
+#if canImport(UniformTypeIdentifiers)
+import UniformTypeIdentifiers
+#endif
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var documentPickerDelegate: DocumentPickerDelegate?
+  private var documentOpenDelegate: DocumentOpenPickerDelegate?
   private var ttsHandler: ReaderTtsHandler?
 
   override func application(
@@ -26,8 +30,8 @@ import UIKit
 
       epubChannel.setMethodCallHandler { [weak self] (call, result) in
         if call.method == "saveDocument" {
-          if self?.documentPickerDelegate != nil {
-            result(FlutterError(code: "SAVE_IN_PROGRESS", message: "Another save operation is already in progress", details: nil))
+          if self?.documentPickerDelegate != nil || self?.documentOpenDelegate != nil {
+            result(FlutterError(code: "SAVE_IN_PROGRESS", message: "Another document operation is already in progress", details: nil))
             return
           }
           guard let args = call.arguments as? [String: Any],
@@ -61,6 +65,66 @@ import UIKit
           } else {
             picker = UIDocumentPickerViewController(url: fileUrl, in: .exportToService)
           }
+          picker.delegate = delegate
+          picker.modalPresentationStyle = .formSheet
+          picker.presentationController?.delegate = delegate
+          if let popover = picker.popoverPresentationController {
+            popover.sourceView = presentingVC.view
+            popover.sourceRect = CGRect(x: presentingVC.view.bounds.midX, y: presentingVC.view.bounds.midY, width: 0, height: 0)
+            popover.permittedArrowDirections = []
+          }
+          presentingVC.present(picker, animated: true, completion: nil)
+        } else if call.method == "pickFile" {
+          if self?.documentPickerDelegate != nil || self?.documentOpenDelegate != nil {
+            result(FlutterError(code: "PICK_IN_PROGRESS", message: "Another document operation is already in progress", details: nil))
+            return
+          }
+          guard let presentingVC = self?.topViewController() else {
+            result(FlutterError(code: "NO_VIEW_CONTROLLER", message: "Cannot find presenting view controller", details: nil))
+            return
+          }
+          guard presentingVC.presentedViewController == nil else {
+            result(FlutterError(code: "PRESENTATION_BUSY", message: "Another presentation is already active", details: nil))
+            return
+          }
+
+          let args = call.arguments as? [String: Any]
+          let extensions = (args?["allowedExtensions"] as? [String] ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+          let maxBytes = (args?["maxBytes"] as? NSNumber)?.int64Value ?? Int64(50 * 1024 * 1024)
+
+          let delegate = DocumentOpenPickerDelegate(maxBytes: maxBytes, result: result) { [weak self] in
+            self?.documentOpenDelegate = nil
+          }
+          self?.documentOpenDelegate = delegate
+
+          let picker: UIDocumentPickerViewController
+          if #available(iOS 14.0, *) {
+            #if canImport(UniformTypeIdentifiers)
+            var types: [UTType] = []
+            for ext in extensions {
+              if ext == "json" {
+                types.append(.json)
+                types.append(.plainText)
+              } else if ext == "ttf" || ext == "otf" {
+                types.append(.font)
+                types.append(.data)
+              } else if let extType = UTType(filenameExtension: ext) {
+                types.append(extType)
+              }
+            }
+            if types.isEmpty {
+              types = [.item]
+            }
+            picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+            #else
+            picker = UIDocumentPickerViewController(documentTypes: ["public.data", "public.item"], in: .import)
+            #endif
+          } else {
+            picker = UIDocumentPickerViewController(documentTypes: ["public.data", "public.item"], in: .import)
+          }
+          picker.allowsMultipleSelection = false
           picker.delegate = delegate
           picker.modalPresentationStyle = .formSheet
           picker.presentationController?.delegate = delegate
@@ -147,6 +211,71 @@ class DocumentPickerDelegate: NSObject, UIDocumentPickerDelegate, UIAdaptivePres
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
     finish(saved: false)
+  }
+}
+
+class DocumentOpenPickerDelegate: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+  private let maxBytes: Int64
+  private var result: FlutterResult?
+  private var completion: (() -> Void)?
+
+  init(maxBytes: Int64, result: @escaping FlutterResult, completion: (() -> Void)? = nil) {
+    self.maxBytes = max(1024, min(maxBytes, Int64(100 * 1024 * 1024)))
+    self.result = result
+    self.completion = completion
+  }
+
+  private func finish(_ value: Any?) {
+    guard result != nil || completion != nil else { return }
+    result?(value)
+    result = nil
+    completion?()
+    completion = nil
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    guard let pickedUrl = urls.first else {
+      finish(nil)
+      return
+    }
+    let accessed = pickedUrl.startAccessingSecurityScopedResource()
+    defer {
+      if accessed {
+        pickedUrl.stopAccessingSecurityScopedResource()
+      }
+    }
+    do {
+      let attrs = try FileManager.default.attributesOfItem(atPath: pickedUrl.path)
+      let fileSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+      if fileSize > maxBytes {
+        finish(FlutterError(code: "FILE_TOO_LARGE", message: "Selected file exceeds size limit", details: nil))
+        return
+      }
+      let stagingDir = FileManager.default.temporaryDirectory.appendingPathComponent("picked_files", isDirectory: true)
+      try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true, attributes: nil)
+      let originalName = pickedUrl.lastPathComponent.isEmpty ? "picked_file" : pickedUrl.lastPathComponent
+      let safeName = originalName.replacingOccurrences(of: "[^A-Za-z0-9._-]", with: "_", options: .regularExpression)
+      let dstUrl = stagingDir.appendingPathComponent("\(UUID().uuidString)_\(safeName)")
+      if FileManager.default.fileExists(atPath: dstUrl.path) {
+        try FileManager.default.removeItem(at: dstUrl)
+      }
+      try FileManager.default.copyItem(at: pickedUrl, to: dstUrl)
+      finish([
+        "path": dstUrl.path,
+        "name": originalName,
+        "size": fileSize,
+      ])
+    } catch {
+      finish(FlutterError(code: "PICK_FAILED", message: error.localizedDescription, details: nil))
+    }
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    finish(nil)
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    finish(nil)
   }
 }
 

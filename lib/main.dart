@@ -13,6 +13,7 @@ import 'pages/login_page.dart';
 import 'services/app_motion.dart';
 import 'services/app_theme.dart';
 import 'services/crash_log_service.dart';
+import 'services/reader_font_service.dart';
 import 'services/reader_volume_keys.dart';
 import 'services/reader_audio_bootstrap.dart';
 import 'widgets/common.dart';
@@ -75,6 +76,7 @@ void main() async {
   installGlobalErrorHandlers();
   unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
   await LKStore.load();
+  await ReaderFontService.instance.init();
   LKClient.sessionExpiredHandler = LKStore.clear;
   LKClient.sessionExpiredRev.addListener(_showSessionExpiredNotice);
   PaintingBinding.instance.imageCache.maximumSizeBytes = 128 * 1024 * 1024;

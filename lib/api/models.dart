@@ -23,20 +23,49 @@ Map<String, dynamic>? _firstJsonMap(dynamic value) {
   return null;
 }
 
-bool parseJsonFlag(dynamic value) =>
-    value == true || value == 1 || value == '1' || value == 'true';
+bool parseJsonFlag(dynamic value) {
+  if (value is bool) return value;
+  if (value is num) return value == 1;
+  if (value is String) {
+    final normalized = value.trim().toLowerCase();
+    return normalized == '1' || normalized == 'true' || normalized == 'yes';
+  }
+  return false;
+}
 
 bool _jsonFlag(dynamic value) => parseJsonFlag(value);
 
-int _jsonInt(dynamic value) {
-  if (value is num) return value.toInt();
-  return int.tryParse(value?.toString() ?? '') ?? 0;
-}
+int _jsonInt(dynamic value) => _jsonIntOrNull(value) ?? 0;
 
 int? _jsonIntOrNull(dynamic value) {
-  if (value == null) return null;
-  if (value is num) return value.toInt();
-  return int.tryParse(value.toString());
+  if (value == null || value is bool) return null;
+  if (value is int) return value;
+  if (value is num) return value.isFinite ? value.toInt() : null;
+  final text = value.toString().trim();
+  if (text.isEmpty) return null;
+  final direct = int.tryParse(text);
+  if (direct != null) return direct;
+  final asDouble = double.tryParse(text);
+  if (asDouble != null && asDouble.isFinite) return asDouble.toInt();
+  return null;
+}
+
+/// 安全解析 JSON 列表：跳过非对象或单条解析异常项，避免站方局部字段漂移拖垮整页。
+List<T> safeJsonList<T>(
+  dynamic raw,
+  T? Function(Map<String, dynamic> item) parser,
+) {
+  if (raw is! List) return <T>[];
+  final out = <T>[];
+  for (final element in raw) {
+    final map = _jsonMap(element);
+    if (map == null) continue;
+    try {
+      final parsed = parser(map);
+      if (parsed != null) out.add(parsed);
+    } catch (_) {}
+  }
+  return out;
 }
 
 Map<String, dynamic> _bookPublisher(Map<String, dynamic> json) =>

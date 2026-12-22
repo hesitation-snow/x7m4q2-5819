@@ -9,8 +9,10 @@ class CrashLogService {
 
   static final CrashLogService instance = CrashLogService._();
   static const int maxEntries = 30;
+  static const int maxNetworkEvents = 20;
 
   final List<String> _entries = <String>[];
+  final List<String> _networkEvents = <String>[];
 
   static final List<({RegExp pattern, String Function(Match) replace})>
       _sensitiveRules = <({RegExp pattern, String Function(Match) replace})>[
@@ -57,6 +59,7 @@ class CrashLogService {
   ];
 
   List<String> get entries => List<String>.unmodifiable(_entries);
+  List<String> get networkEvents => List<String>.unmodifiable(_networkEvents);
 
   static String sanitize(String input) {
     var result = input;
@@ -73,6 +76,26 @@ class CrashLogService {
 
   void recordPlatformError(Object error, StackTrace stack) {
     _append('PlatformError', error.toString(), stack.toString());
+  }
+
+  /// 记录脱敏后的接口异常轨迹（仅保留路径、状态码、原因与非敏感内容类型，不落盘请求体或凭据）。
+  void recordNetworkBreadcrumb({
+    required String path,
+    int? statusCode,
+    required String reason,
+    String? contentType,
+  }) {
+    final timestamp = DateTime.now().toIso8601String();
+    final safePath = path.split('?').first.trim();
+    final statusPart = statusCode != null ? ' HTTP $statusCode' : '';
+    final mimePart = (contentType != null && contentType.trim().isNotEmpty)
+        ? ' (${contentType.split(';').first.trim()})'
+        : '';
+    final line = sanitize('[$timestamp] $safePath$statusPart -> $reason$mimePart');
+    _networkEvents.add(line);
+    while (_networkEvents.length > maxNetworkEvents) {
+      _networkEvents.removeAt(0);
+    }
   }
 
   void _append(String kind, String message, String stack) {
@@ -108,8 +131,18 @@ class CrashLogService {
         buf.writeln(_entries[i]);
       }
     }
+    if (_networkEvents.isNotEmpty) {
+      buf.writeln('===');
+      buf.writeln('Recent API events (${_networkEvents.length}):');
+      for (var i = _networkEvents.length - 1; i >= 0; i--) {
+        buf.writeln('  ${_networkEvents[i]}');
+      }
+    }
     return buf.toString();
   }
 
-  void clear() => _entries.clear();
+  void clear() {
+    _entries.clear();
+    _networkEvents.clear();
+  }
 }

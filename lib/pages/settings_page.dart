@@ -1,16 +1,23 @@
 import 'dart:async';
+import 'dart:io';
 import 'laboratory_page.dart';
 import 'network_diagnostic_page.dart';
 
 import '../widgets/m3_menu_sheet.dart';
 import '../widgets/m3_controls.dart';
 import '../widgets/app_theme_color_picker.dart';
+import '../widgets/reader_font_sheet.dart';
 import '../services/app_motion.dart';
+import '../services/native_document_bridge.dart';
+import '../services/reader_font_service.dart';
+import '../services/settings_backup_service.dart';
 import '../widgets/dynamic_feed_source_switch.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../api/lk_api.dart';
 import '../api/lk_client.dart';
@@ -37,6 +44,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _clearingCache = false;
   bool _checkingUpdate = false;
   bool _loggingOut = false;
+  bool _backupBusy = false;
   Timer? _aboutPressTimer;
   bool _aboutLongPressTriggered = false;
   int? _aboutPointer;
@@ -51,6 +59,7 @@ class _SettingsPageState extends State<SettingsPage> {
     ReaderTtsPreferences.revision.addListener(_onTtsPrefsRev);
     _loadCacheUsage();
     unawaited(_loadTtsPrefs());
+    unawaited(ReaderFontService.instance.ensureLoaded());
   }
 
   @override
@@ -626,6 +635,20 @@ class _SettingsPageState extends State<SettingsPage> {
                 onChanged: LKStore.setEnhancedContentStyleEnabled,
               ),
             ),
+            ListenableBuilder(
+              listenable: Listenable.merge([
+                ReaderFontService.instance.activeFontFamily,
+                ReaderFontService.instance.installedFonts,
+              ]),
+              builder: (context, _) => ListTile(
+                key: const ValueKey('settings-reader-font-tile'),
+                leading: _settingsIcon(context, Icons.font_download_outlined),
+                title: const Text('阅读字体'),
+                subtitle: Text('当前：${ReaderFontService.instance.activeFontLabel}'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => showReaderFontSheet(context),
+              ),
+            ),
             ListTile(
               key: const ValueKey('settings-tts-tile'),
               leading: _settingsIcon(context, Icons.headphones_rounded),
@@ -668,6 +691,14 @@ class _SettingsPageState extends State<SettingsPage> {
                     )
                   : const Icon(Icons.chevron_right_rounded),
               onTap: _clearingCache ? null : _clearAllCaches,
+            ),
+            ListTile(
+              key: const ValueKey('settings-backup-tile'),
+              leading: _settingsIcon(context, Icons.import_export_rounded),
+              title: const Text('配置备份与恢复'),
+              subtitle: const Text('导出或导入阅读排版、主题、书签与听书配置'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: _backupBusy ? null : () => _showBackupRestoreSheet(context),
             ),
             ListTile(
               leading: _settingsIcon(context, Icons.system_update_outlined),
@@ -870,6 +901,212 @@ class _SettingsPageState extends State<SettingsPage> {
     _aboutPressTimer = null;
     _aboutPointer = null;
     _aboutPointerStart = null;
+  }
+
+  Rect _shareOrigin() {
+    final renderObject = context.findRenderObject();
+    if (renderObject is RenderBox && renderObject.hasSize) {
+      final topLeft = renderObject.localToGlobal(Offset.zero);
+      return Rect.fromCenter(
+        center: topLeft + renderObject.size.center(Offset.zero),
+        width: 1,
+        height: 1,
+      );
+    }
+    return const Rect.fromLTWH(0, 0, 1, 1);
+  }
+
+  Future<void> _showBackupRestoreSheet(BuildContext context) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: false,
+      backgroundColor: Colors.transparent,
+      sheetAnimationStyle: AppMotion.style(context),
+      builder: (sheetCtx) => M3MenuSheet(
+        title: '配置备份与恢复',
+        icon: Icons.import_export_rounded,
+        description:
+            '包含应用外观、阅读排版、配色、液态玻璃、本地书签与听书设置；不包含账号登录态、Cookie 及语音密钥。',
+        children: [
+          M3OptionTile(
+            icon: Icons.save_alt_rounded,
+            title: '保存备份到本机',
+            subtitle: '导出为 JSON 配置文件',
+            onTap: () => Navigator.pop(sheetCtx, 'save'),
+          ),
+          M3OptionTile(
+            icon: Icons.share_outlined,
+            title: '分享备份文件',
+            subtitle: '发送到其他设备以便换机恢复',
+            onTap: () => Navigator.pop(sheetCtx, 'share'),
+          ),
+          M3OptionTile(
+            icon: Icons.upload_file_outlined,
+            title: '从备份文件恢复',
+            subtitle: '选择此前导出的 JSON 备份文件',
+            onTap: () => Navigator.pop(sheetCtx, 'restore'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'save') {
+      await _exportBackup(share: false);
+    } else if (action == 'share') {
+      await _exportBackup(share: true);
+    } else if (action == 'restore') {
+      await _importBackup();
+    }
+  }
+
+  Future<void> _exportBackup({required bool share}) async {
+    if (_backupBusy) return;
+    setState(() => _backupBusy = true);
+    File? tempFile;
+    try {
+      String? appVersion;
+      try {
+        final info = await PackageInfo.fromPlatform();
+        if (info.version.isNotEmpty) {
+          appVersion = info.buildNumber.isNotEmpty
+              ? '${info.version}+${info.buildNumber}'
+              : info.version;
+        }
+      } catch (_) {}
+      final jsonText =
+          await SettingsBackupService.exportBackupJson(appVersion: appVersion);
+      final now = DateTime.now();
+      final dateStamp =
+          '${now.year.toString().padLeft(4, '0')}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+      final fileName = 'yomiru_backup_$dateStamp.json';
+      final tempDir = await getTemporaryDirectory();
+      tempFile = File('${tempDir.path}${Platform.pathSeparator}$fileName');
+      await tempFile.writeAsString(jsonText, flush: true);
+
+      if (share) {
+        if (!mounted) return;
+        await Share.shareXFiles(
+          [
+            XFile(
+              tempFile.path,
+              mimeType: 'application/json',
+              name: fileName,
+            ),
+          ],
+          subject: fileName,
+          sharePositionOrigin: _shareOrigin(),
+        );
+      } else {
+        final saved = await NativeDocumentBridge.saveDocument(
+          filePath: tempFile.path,
+          fileName: fileName,
+          mimeType: 'application/json',
+        );
+        if (!mounted) return;
+        if (saved == true) {
+          showLkSnackBar(context, '配置备份已保存', tone: LkNoticeTone.success);
+        } else if (saved == null) {
+          showLkSnackBar(
+            context,
+            '备份已生成：${tempFile.path}',
+            tone: LkNoticeTone.info,
+          );
+        }
+      }
+    } catch (_) {
+      if (mounted) showLkError(context, '导出配置备份失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _importBackup() async {
+    if (_backupBusy) return;
+    setState(() => _backupBusy = true);
+    String? tempPath;
+    try {
+      final picked = await NativeDocumentBridge.pickFile(
+        allowedExtensions: const <String>['json'],
+        mimeTypes: const <String>['application/json', 'text/plain'],
+        maxBytes: SettingsBackupService.maxBackupBytes,
+      );
+      if (picked == null) return;
+      tempPath = picked.path;
+      final raw = await File(picked.path).readAsString();
+      final preview = SettingsBackupService.inspectBackupJson(raw);
+      if (!mounted) return;
+
+      final details = <String>[
+        if (preview.settingsCount > 0) '应用偏好 ${preview.settingsCount} 项',
+        if (preview.readerCount > 0) '阅读排版与操作 ${preview.readerCount} 项',
+        if (preview.hasGlass) '液态玻璃参数',
+        if (preview.bookmarkCount > 0) '本地书签 ${preview.bookmarkCount} 条（将与本机合并）',
+        if (preview.hasTts) '听书偏好配置',
+        if (preview.hasCustomTtsMetadata) '自定义语音元数据（不含密钥）',
+        if (preview.customFontName != null)
+          '阅读字体偏好（${preview.customFontName}）',
+      ];
+      final confirmed = await showDialog<bool>(
+        context: context,
+        animationStyle: AppMotion.style(context),
+        builder: (dialogCtx) => AlertDialog(
+          title: const Text('确认恢复配置？'),
+          content: Text(
+            details.isEmpty
+                ? '该备份文件中未检测到可恢复的配置项。'
+                : '即将恢复以下内容（不会影响当前登录状态）：\n\n• ${details.join('\n• ')}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('取消'),
+            ),
+            if (details.isNotEmpty)
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogCtx, true),
+                child: const Text('确认恢复'),
+              ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      final result = await SettingsBackupService.restoreBackupJson(raw);
+      if (!mounted) return;
+      final extraHints = <String>[
+        if (result.restoredCustomTtsMetadata) '自定义语音密钥需重新填写',
+        if (result.missingCustomFontName != null)
+          '字体「${result.missingCustomFontName}」需重新导入',
+      ];
+      final message = extraHints.isEmpty
+          ? '配置已恢复完成'
+          : '配置已恢复（${extraHints.join('；')}）';
+      showLkSnackBar(context, message, tone: LkNoticeTone.success);
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      final message = switch (error.code) {
+        'FILE_TOO_LARGE' => '备份文件过大（上限 5 MB）',
+        'PICK_IN_PROGRESS' => '请先完成当前文件选择',
+        _ => '选择备份文件失败，请重试',
+      };
+      showLkError(context, message);
+    } on UnsupportedError catch (error) {
+      if (!mounted) return;
+      showLkError(context, error.message ?? '当前平台暂不支持选择文件');
+    } on FormatException catch (error) {
+      if (!mounted) return;
+      showLkError(context, error.message);
+    } catch (_) {
+      if (!mounted) return;
+      showLkError(context, '恢复配置失败，请确认备份文件完整');
+    } finally {
+      if (tempPath != null && tempPath.contains('picked_files')) {
+        final staged = File(tempPath);
+        unawaited(staged.delete().catchError((_) => staged));
+      }
+      if (mounted) setState(() => _backupBusy = false);
+    }
   }
 
   Future<void> _handleAboutLongPress() async {
