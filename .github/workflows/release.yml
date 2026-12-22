@@ -78,6 +78,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/**/gradle-wrapper.properties
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -119,7 +123,18 @@ jobs:
           EOF
 
       - name: Build release APK (ARM64 only)
-        run: flutter build apk --release --target-platform android-arm64 --split-per-abi
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if flutter build apk --release --target-platform android-arm64 --split-per-abi; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::Android ARM64 release build attempt $attempt failed; retrying after 15s..."
+              sleep 15
+            fi
+          done
+          exit 1
 
       - name: Verify APK contains only ARM64 native libraries
         run: |
