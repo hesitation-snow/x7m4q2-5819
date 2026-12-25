@@ -87,6 +87,9 @@ class ReaderFontService {
   final ValueNotifier<List<ReaderCustomFont>> installedFonts =
       ValueNotifier<List<ReaderCustomFont>>(const <ReaderCustomFont>[]);
 
+  /// 字体注册版本号：每当新字体完成引擎注册时递增，驱动字体面板即时刷新字形预览。
+  final ValueNotifier<int> loadedFontsRevision = ValueNotifier<int>(0);
+
   String? _selectedFontId;
   bool _initialized = false;
   Future<void>? _initFuture;
@@ -137,6 +140,27 @@ class ReaderFontService {
       return 'otf';
     }
     return null;
+  }
+
+  /// 针对常见非支持字体容器（TTC / WOFF / WOFF2）返回更明确的提示文案。
+  static String unsupportedFormatMessage(Uint8List bytes) {
+    if (bytes.length >= 4) {
+      final isTtc = bytes[0] == 0x74 &&
+          bytes[1] == 0x74 &&
+          bytes[2] == 0x63 &&
+          bytes[3] == 0x66; // 'ttcf'
+      if (isTtc) {
+        return '暂不支持 TTC 字体合集，请导入单文件 TTF 或 OTF 字体';
+      }
+      final isWoff = bytes[0] == 0x77 &&
+          bytes[1] == 0x4F &&
+          bytes[2] == 0x46 &&
+          (bytes[3] == 0x46 || bytes[3] == 0x32); // 'wOFF' / 'wOF2'
+      if (isWoff) {
+        return '暂不支持 WOFF / WOFF2 网页字体，请导入 TTF 或 OTF 字体';
+      }
+    }
+    return '暂仅支持有效的 TTF 或 OTF 字体文件';
   }
 
   static String deriveDisplayName(String fileName) {
@@ -286,7 +310,16 @@ class ReaderFontService {
     final bytes = await sourceFile.readAsBytes();
     final format = detectFontFormat(bytes);
     if (format == null) {
-      throw const FormatException('暂仅支持有效的 TTF 或 OTF 字体文件');
+      throw FormatException(unsupportedFormatMessage(bytes));
+    }
+
+    final dir = await _fontsDirectory();
+    final duplicate = await _findIdenticalInstalledFont(dir, bytes);
+    if (duplicate != null) {
+      if (selectAfterImport) {
+        await selectFont(duplicate.id);
+      }
+      return duplicate;
     }
 
     final id = _generateFontId();
@@ -297,7 +330,6 @@ class ReaderFontService {
             : p.basename(sourcePath);
     final label = _dedupeName(deriveDisplayName(rawName));
 
-    final dir = await _fontsDirectory();
     final targetFile = File(p.join(dir.path, fileName));
     await targetFile.writeAsBytes(bytes, flush: true);
 
@@ -386,6 +418,38 @@ class ReaderFontService {
     return false;
   }
 
+  /// 重命名已导入的自定义字体（仅修改展示名称，不改动底层字体文件与 family 标识）。
+  Future<ReaderCustomFont> renameFont(String fontId, String newName) async {
+    await ensureLoaded();
+    final cleaned = newName.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (cleaned.isEmpty) {
+      throw const FormatException('字体名称不能为空');
+    }
+    final clipped =
+        cleaned.length > 48 ? cleaned.substring(0, 48).trimRight() : cleaned;
+    final current = installedFonts.value;
+    final index = current.indexWhere((font) => font.id == fontId);
+    if (index < 0) {
+      throw const FormatException('未找到所选字体');
+    }
+    final old = current[index];
+    if (old.name == clipped) return old;
+    final updatedFont = ReaderCustomFont(
+      id: old.id,
+      name: clipped,
+      fileName: old.fileName,
+      format: old.format,
+      sizeBytes: old.sizeBytes,
+      importedAtMs: old.importedAtMs,
+    );
+    final updatedList = List<ReaderCustomFont>.of(current)
+      ..[index] = updatedFont;
+    final prefs = await SharedPreferences.getInstance();
+    await _persistManifest(prefs, updatedList);
+    installedFonts.value = List<ReaderCustomFont>.unmodifiable(updatedList);
+    return updatedFont;
+  }
+
   /// 删除已导入的自定义字体；若当前正使用该字体则自动恢复为系统默认。
   Future<void> deleteFont(String fontId) async {
     await ensureLoaded();
@@ -443,6 +507,33 @@ class ReaderFontService {
       await loader.load();
     }
     _loadedFamilies.add(familyName);
+    loadedFontsRevision.value++;
+  }
+
+  Future<ReaderCustomFont?> _findIdenticalInstalledFont(
+    Directory dir,
+    Uint8List incomingBytes,
+  ) async {
+    for (final font in installedFonts.value) {
+      if (font.sizeBytes != incomingBytes.length) continue;
+      final file = File(p.join(dir.path, font.fileName));
+      try {
+        if (!await file.exists()) continue;
+        final existingBytes = await file.readAsBytes();
+        if (_bytesEqual(existingBytes, incomingBytes)) {
+          return font;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static bool _bytesEqual(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   Future<void> _persistManifest(
@@ -479,6 +570,7 @@ class ReaderFontService {
     _loadedFamilies.clear();
     installedFonts.value = const <ReaderCustomFont>[];
     activeFontFamily.value = null;
+    loadedFontsRevision.value = 0;
     supportDirectoryOverride = null;
     registerFontOverride = null;
   }

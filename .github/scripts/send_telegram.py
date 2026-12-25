@@ -1,7 +1,7 @@
 """Send build artifacts to an explicitly configured Telegram private chat.
 
-Only workflow_dispatch opts in. No credentials or API URLs are logged, and
-ambiguous upload failures are not retried automatically (to avoid duplicates).
+No credentials or API URLs are logged, and ambiguous upload failures are not
+retried automatically (to avoid duplicates).
 """
 
 import hashlib
@@ -54,6 +54,14 @@ def verify_private_chat(token, chat_id):
         raise DeliveryError("Refusing delivery: the configured destination is not the expected private chat.")
 
 
+def format_file_size(num_bytes):
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    if num_bytes < 1024 * 1024:
+        return f"{num_bytes / 1024:.1f} KB"
+    return f"{num_bytes / (1024 * 1024):.1f} MB"
+
+
 def send_file(token, chat_id, path, env):
     if path.stat().st_size > MAX_FILE_BYTES:
         raise DeliveryError(f"{path.name} exceeds the 50 MB upload limit; download it from Actions artifacts instead.")
@@ -64,10 +72,14 @@ def send_file(token, chat_id, path, env):
         f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/"
         f"{env.get('GITHUB_REPOSITORY', '')}/actions/runs/{env.get('GITHUB_RUN_ID', '')}"
     )
-    platform = "Android APK" if path.suffix.lower() == ".apk" else "iOS IPA"
+    if path.suffix.lower() == ".apk":
+        platform = "Android APK (ARM64)" if "arm64" in path.name.lower() else "Android APK"
+    else:
+        platform = "iOS IPA"
     caption = (
         f"Yomiru · {platform}\n"
         f"TAG：{env.get('RELEASE_TAG', '')}\n"
+        f"体积：{format_file_size(len(payload))}\n"
         f"提交：{env.get('GITHUB_SHA', '')[:12]}\n"
         f"构建次数：{env.get('GITHUB_RUN_ATTEMPT', '1')}\n"
         f"SHA-256：{hashlib.sha256(payload).hexdigest()}\n{run_url}"

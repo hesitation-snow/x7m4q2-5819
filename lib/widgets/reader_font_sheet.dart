@@ -47,15 +47,19 @@ class _ReaderFontSheetState extends State<_ReaderFontSheet> {
       );
       if (picked == null) return;
       tempPath = picked.path;
+      final existingIds = ReaderFontService.instance.installedFonts.value
+          .map((f) => f.id)
+          .toSet();
       final font = await ReaderFontService.instance.importFontFile(
         picked.path,
         displayName: picked.name,
       );
       if (!mounted) return;
       HapticFeedback.selectionClick();
+      final reused = existingIds.contains(font.id);
       showLkSnackBar(
         context,
-        '已导入并切换字体：${font.name}',
+        reused ? '该字体已存在，已直接切换：${font.name}' : '已导入并切换字体：${font.name}',
         tone: LkNoticeTone.success,
       );
     } on PlatformException catch (error) {
@@ -92,6 +96,61 @@ class _ReaderFontSheetState extends State<_ReaderFontSheet> {
       if (mounted) showLkError(context, error.message);
     } catch (_) {
       if (mounted) showLkError(context, '切换字体失败，请稍后重试');
+    }
+  }
+
+  Future<void> _renameFont(ReaderCustomFont font) async {
+    final controller = TextEditingController(text: font.name);
+    String? submitted;
+    try {
+      submitted = await showDialog<String>(
+        context: context,
+        animationStyle: AppMotion.style(context),
+        builder: (dialogCtx) => AlertDialog(
+          title: const Text('重命名字体'),
+          content: TextField(
+            key: const ValueKey('reader-font-rename-input'),
+            controller: controller,
+            autofocus: true,
+            maxLength: 48,
+            decoration: const InputDecoration(
+              labelText: '展示名称',
+              hintText: '例如：霞鹜文楷、思源宋体',
+            ),
+            textInputAction: TextInputAction.done,
+            onSubmitted: (value) => Navigator.pop(dialogCtx, value),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogCtx, controller.text),
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      controller.dispose();
+    }
+    if (submitted == null || !mounted) return;
+    try {
+      final updated =
+          await ReaderFontService.instance.renameFont(font.id, submitted);
+      if (!mounted) return;
+      if (updated.name != font.name) {
+        showLkSnackBar(
+          context,
+          '已重命名为：${updated.name}',
+          tone: LkNoticeTone.success,
+        );
+      }
+    } on FormatException catch (error) {
+      if (mounted) showLkError(context, error.message);
+    } catch (_) {
+      if (mounted) showLkError(context, '重命名失败，请稍后重试');
     }
   }
 
@@ -132,6 +191,7 @@ class _ReaderFontSheetState extends State<_ReaderFontSheet> {
       listenable: Listenable.merge([
         service.activeFontFamily,
         service.installedFonts,
+        service.loadedFontsRevision,
       ]),
       builder: (context, _) {
         final fonts = service.installedFonts.value;
@@ -159,6 +219,7 @@ class _ReaderFontSheetState extends State<_ReaderFontSheet> {
                 fontFamily: font.familyName,
                 selected: selectedId == font.id,
                 onTap: () => _selectFont(font.id),
+                onRename: () => _renameFont(font),
                 onDelete: () => _confirmDelete(font),
               ),
             ],
@@ -196,6 +257,7 @@ class _FontOptionTile extends StatelessWidget {
     required this.fontFamily,
     required this.selected,
     required this.onTap,
+    this.onRename,
     this.onDelete,
   });
 
@@ -205,6 +267,7 @@ class _FontOptionTile extends StatelessWidget {
   final String? fontFamily;
   final bool selected;
   final VoidCallback onTap;
+  final VoidCallback? onRename;
   final VoidCallback? onDelete;
 
   @override
@@ -280,9 +343,21 @@ class _FontOptionTile extends StatelessWidget {
                   ],
                 ),
               ),
+              if (onRename != null)
+                IconButton(
+                  tooltip: '重命名字体',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    Icons.edit_outlined,
+                    size: 19,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  onPressed: onRename,
+                ),
               if (onDelete != null)
                 IconButton(
                   tooltip: '删除字体',
+                  visualDensity: VisualDensity.compact,
                   icon: Icon(
                     Icons.delete_outline_rounded,
                     size: 20,

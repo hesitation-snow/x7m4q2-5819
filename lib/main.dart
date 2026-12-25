@@ -76,12 +76,12 @@ void main() async {
   installGlobalErrorHandlers();
   unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
   await LKStore.load();
-  await ReaderFontService.instance.init();
   LKClient.sessionExpiredHandler = LKStore.clear;
   LKClient.sessionExpiredRev.addListener(_showSessionExpiredNotice);
   PaintingBinding.instance.imageCache.maximumSizeBytes = 128 * 1024 * 1024;
   runApp(const LKApp());
   WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(ReaderFontService.instance.init());
     unawaited(ensureReaderAudioHandler().then<void>((_) {},
         onError: (Object _, StackTrace __) {
       debugPrint('Yomiru: media service unavailable; audio can be retried.');

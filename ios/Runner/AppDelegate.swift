@@ -218,6 +218,7 @@ class DocumentOpenPickerDelegate: NSObject, UIDocumentPickerDelegate, UIAdaptive
   private let maxBytes: Int64
   private var result: FlutterResult?
   private var completion: (() -> Void)?
+  private var pickingHandled = false
 
   init(maxBytes: Int64, result: @escaping FlutterResult, completion: (() -> Void)? = nil) {
     self.maxBytes = max(1024, min(maxBytes, Int64(100 * 1024 * 1024)))
@@ -234,47 +235,63 @@ class DocumentOpenPickerDelegate: NSObject, UIDocumentPickerDelegate, UIAdaptive
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    guard !pickingHandled else { return }
+    pickingHandled = true
     guard let pickedUrl = urls.first else {
       finish(nil)
       return
     }
-    let accessed = pickedUrl.startAccessingSecurityScopedResource()
-    defer {
-      if accessed {
-        pickedUrl.stopAccessingSecurityScopedResource()
+    let limit = maxBytes
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let accessed = pickedUrl.startAccessingSecurityScopedResource()
+      defer {
+        if accessed {
+          pickedUrl.stopAccessingSecurityScopedResource()
+        }
       }
-    }
-    do {
-      let attrs = try FileManager.default.attributesOfItem(atPath: pickedUrl.path)
-      let fileSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-      if fileSize > maxBytes {
-        finish(FlutterError(code: "FILE_TOO_LARGE", message: "Selected file exceeds size limit", details: nil))
-        return
+      do {
+        let attrs = try FileManager.default.attributesOfItem(atPath: pickedUrl.path)
+        let fileSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        if fileSize > limit {
+          DispatchQueue.main.async {
+            self?.finish(FlutterError(code: "FILE_TOO_LARGE", message: "Selected file exceeds size limit", details: nil))
+          }
+          return
+        }
+        let stagingDir = FileManager.default.temporaryDirectory.appendingPathComponent("picked_files", isDirectory: true)
+        try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true, attributes: nil)
+        let originalName = pickedUrl.lastPathComponent.isEmpty ? "picked_file" : pickedUrl.lastPathComponent
+        let safeName = originalName.replacingOccurrences(of: "[^A-Za-z0-9._-]", with: "_", options: .regularExpression)
+        let dstUrl = stagingDir.appendingPathComponent("\(UUID().uuidString)_\(safeName)")
+        if FileManager.default.fileExists(atPath: dstUrl.path) {
+          try FileManager.default.removeItem(at: dstUrl)
+        }
+        try FileManager.default.copyItem(at: pickedUrl, to: dstUrl)
+        let payload: [String: Any] = [
+          "path": dstUrl.path,
+          "name": originalName,
+          "size": fileSize,
+        ]
+        DispatchQueue.main.async {
+          self?.finish(payload)
+        }
+      } catch {
+        DispatchQueue.main.async {
+          self?.finish(FlutterError(code: "PICK_FAILED", message: error.localizedDescription, details: nil))
+        }
       }
-      let stagingDir = FileManager.default.temporaryDirectory.appendingPathComponent("picked_files", isDirectory: true)
-      try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true, attributes: nil)
-      let originalName = pickedUrl.lastPathComponent.isEmpty ? "picked_file" : pickedUrl.lastPathComponent
-      let safeName = originalName.replacingOccurrences(of: "[^A-Za-z0-9._-]", with: "_", options: .regularExpression)
-      let dstUrl = stagingDir.appendingPathComponent("\(UUID().uuidString)_\(safeName)")
-      if FileManager.default.fileExists(atPath: dstUrl.path) {
-        try FileManager.default.removeItem(at: dstUrl)
-      }
-      try FileManager.default.copyItem(at: pickedUrl, to: dstUrl)
-      finish([
-        "path": dstUrl.path,
-        "name": originalName,
-        "size": fileSize,
-      ])
-    } catch {
-      finish(FlutterError(code: "PICK_FAILED", message: error.localizedDescription, details: nil))
     }
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    guard !pickingHandled else { return }
+    pickingHandled = true
     finish(nil)
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    guard !pickingHandled else { return }
+    pickingHandled = true
     finish(nil)
   }
 }

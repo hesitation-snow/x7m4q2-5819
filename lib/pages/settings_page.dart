@@ -965,7 +965,11 @@ class _SettingsPageState extends State<SettingsPage> {
     if (_backupBusy) return;
     setState(() => _backupBusy = true);
     File? tempFile;
+    var shouldDeleteTempFile = false;
     try {
+      await NativeDocumentBridge.clearTempStagingFiles(
+        minAge: const Duration(hours: 1),
+      );
       String? appVersion;
       try {
         final info = await PackageInfo.fromPlatform();
@@ -1004,6 +1008,9 @@ class _SettingsPageState extends State<SettingsPage> {
           fileName: fileName,
           mimeType: 'application/json',
         );
+        if (saved != null) {
+          shouldDeleteTempFile = true;
+        }
         if (!mounted) return;
         if (saved == true) {
           showLkSnackBar(context, '配置备份已保存', tone: LkNoticeTone.success);
@@ -1018,6 +1025,10 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (_) {
       if (mounted) showLkError(context, '导出配置备份失败，请稍后重试');
     } finally {
+      if (shouldDeleteTempFile && tempFile != null) {
+        final staged = tempFile;
+        unawaited(staged.delete().catchError((_) => staged));
+      }
       if (mounted) setState(() => _backupBusy = false);
     }
   }
@@ -1027,9 +1038,10 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() => _backupBusy = true);
     String? tempPath;
     try {
+      // Android SAF 上由 Telegram/QQ/浏览器保存的 .json 经常被标为 application/octet-stream，
+      // 因此不传严格的 mimeTypes 限制，由下方 SettingsBackupService.inspectBackupJson 严格校验格式。
       final picked = await NativeDocumentBridge.pickFile(
         allowedExtensions: const <String>['json'],
-        mimeTypes: const <String>['application/json', 'text/plain'],
         maxBytes: SettingsBackupService.maxBackupBytes,
       );
       if (picked == null) return;

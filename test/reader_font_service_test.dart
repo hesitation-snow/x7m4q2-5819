@@ -48,6 +48,7 @@ void main() {
   tearDown(() async {
     ReaderFontService.instance.resetForTesting();
     NativeDocumentBridge.pickFileOverride = null;
+    NativeDocumentBridge.tempDirectoryOverride = null;
     if (await tempSupport.exists()) {
       await tempSupport.delete(recursive: true);
     }
@@ -137,6 +138,102 @@ void main() {
       service.importFontFile(badFile.path),
       throwsFormatException,
     );
+
+    final ttcFile = File(p.join(tempInput.path, 'PingFang.ttc'));
+    await ttcFile.writeAsBytes(<int>[
+      0x74, 0x74, 0x63, 0x66, 0, 1, 0, 0, 0, 0, 0, 2,
+    ]);
+    await expectLater(
+      service.importFontFile(ttcFile.path),
+      throwsA(isA<FormatException>().having(
+        (e) => e.message,
+        'message',
+        contains('TTC'),
+      )),
+    );
+
+    final woff2File = File(p.join(tempInput.path, 'web.woff2'));
+    await woff2File.writeAsBytes(<int>[
+      0x77, 0x4F, 0x46, 0x32, 0, 1, 0, 0, 0, 0, 0, 0,
+    ]);
+    await expectLater(
+      service.importFontFile(woff2File.path),
+      throwsA(isA<FormatException>().having(
+        (e) => e.message,
+        'message',
+        contains('WOFF'),
+      )),
+    );
+  });
+
+  test('deduplicates identical font imports, supports rename, and bumps preview revision',
+      () async {
+    final service = ReaderFontService.instance;
+    final ttfFile = File(p.join(tempInput.path, 'LXGWWenKai.ttf'));
+    await ttfFile.writeAsBytes(_fakeTtfBytes());
+    final otfFile = File(p.join(tempInput.path, 'SourceHanSerif.otf'));
+    await otfFile.writeAsBytes(_fakeOtfBytes());
+
+    final font1 = await service.importFontFile(ttfFile.path);
+    final font2 = await service.importFontFile(otfFile.path);
+    expect(service.installedFonts.value, hasLength(2));
+
+    // Re-importing identical bytes reuses existing entry and switches to it.
+    final dupCopy = File(p.join(tempInput.path, 'LXGWWenKai_copy.ttf'));
+    await dupCopy.writeAsBytes(_fakeTtfBytes());
+    final reused = await service.importFontFile(dupCopy.path);
+    expect(reused.id, font1.id);
+    expect(service.installedFonts.value, hasLength(2));
+    expect(service.selectedFontId, font1.id);
+
+    // Rename persists across reload and rejects blank names.
+    await expectLater(
+      service.renameFont(font1.id, '   '),
+      throwsFormatException,
+    );
+    final renamed = await service.renameFont(font1.id, '  霞鹜文楷  ');
+    expect(renamed.name, '霞鹜文楷');
+    expect(service.activeFontLabel, '霞鹜文楷');
+
+    // Simulate cold start: only selected font loads initially, preview load bumps revision.
+    service.resetForTesting();
+    service.supportDirectoryOverride = () async => tempSupport;
+    service.registerFontOverride = (family, _) async {
+      registeredFamilies.add(family);
+    };
+    await service.reload();
+    expect(service.activeFontLabel, '霞鹜文楷');
+    final revAfterInit = service.loadedFontsRevision.value;
+    expect(revAfterInit, 1);
+
+    await service.ensureAllFontsRegisteredForPreview();
+    expect(service.loadedFontsRevision.value, 2);
+    expect(
+      service.installedFonts.value.map((f) => f.id),
+      containsAll(<String>[font1.id, font2.id]),
+    );
+  });
+
+  test('NativeDocumentBridge counts and cleans picked_files and backup temp files',
+      () async {
+    NativeDocumentBridge.tempDirectoryOverride = () async => tempInput;
+    final pickedDir = Directory(p.join(tempInput.path, 'picked_files'));
+    await pickedDir.create(recursive: true);
+    final pickedFont = File(p.join(pickedDir.path, 'staged.ttf'));
+    await pickedFont.writeAsBytes(Uint8List(128));
+    final backupFile = File(p.join(tempInput.path, 'yomiru_backup_20261225.json'));
+    await backupFile.writeAsString('{"ok":true}');
+    final unrelatedFile = File(p.join(tempInput.path, 'keep_me.txt'));
+    await unrelatedFile.writeAsString('stay');
+
+    final sizeBefore = await NativeDocumentBridge.tempStagingSizeBytes();
+    expect(sizeBefore, 128 + await backupFile.length());
+
+    await NativeDocumentBridge.clearTempStagingFiles();
+    expect(await NativeDocumentBridge.tempStagingSizeBytes(), 0);
+    expect(await pickedDir.exists(), isFalse);
+    expect(await backupFile.exists(), isFalse);
+    expect(await unrelatedFile.exists(), isTrue);
   });
 
   testWidgets('ReaderTypographySheet shows font label and applies fontFamily to preview',

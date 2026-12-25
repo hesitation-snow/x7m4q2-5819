@@ -8,6 +8,7 @@ import '../api/store.dart';
 import '../reader/reader_speech_session.dart';
 import 'avatar_cache.dart';
 import 'illustration_cache.dart';
+import 'native_document_bridge.dart';
 import 'epub/epub_download_service.dart';
 
 /// 统一清理可重新生成或从网络下载的缓存。
@@ -23,6 +24,7 @@ class YomiruAppCache {
         '小说插画': YomiruIllustrationCache.clear,
         '听书音频缓存': () => SpeechAudioCache.clearAll(throwOnError: true),
         '书籍导出缓存': EpubDownloadService.clearAllTempFiles,
+        '导入与备份暂存': NativeDocumentBridge.clearTempStagingFiles,
       };
 
   static Future<void> clearAll() async {
@@ -54,6 +56,8 @@ class YomiruAppCache {
       SpeechAudioCache.sizeBytes().then((v) => MapEntry('听书音频缓存', v)),
       EpubDownloadService.calculateTempSizeBytes()
           .then((v) => MapEntry('书籍导出缓存', v)),
+      NativeDocumentBridge.tempStagingSizeBytes()
+          .then((v) => MapEntry('导入与备份暂存', v)),
     ]);
     return Map<String, int>.fromEntries(entries);
   }
@@ -83,6 +87,7 @@ class YomiruAppCache {
       LKStore.contentCacheSizeBytes(),
       SpeechAudioCache.sizeBytes(),
       EpubDownloadService.calculateTempSizeBytes(),
+      NativeDocumentBridge.tempStagingSizeBytes(),
     ]);
     return sizes.fold<int>(0, (total, size) => total + size);
   }

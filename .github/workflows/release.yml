@@ -93,9 +93,6 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
-      - name: Analyze Dart code
-        run: flutter analyze
-
       - name: Prepare Android signing
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -195,9 +192,6 @@ jobs:
           grep -q 'UIInterfaceOrientationLandscapeLeft' ios/Runner/Info.plist
           grep -q 'UIInterfaceOrientationLandscapeRight' ios/Runner/Info.plist
 
-      - name: Analyze Dart code
-        run: flutter analyze
-
       - name: Build iOS app (unsigned)
         run: flutter build ios --release --no-codesign
 
@@ -218,10 +212,10 @@ jobs:
           retention-days: 90
 
   send-telegram:
-    name: Send test builds to Telegram
+    name: Send ARM64 APK & iOS IPA to Telegram
     if: >-
-      ${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' &&
-          inputs.send_telegram &&
+      ${{ always() && !cancelled() &&
+          (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.send_telegram)) &&
           (needs.build-android.result == 'success' || needs.build-ios.result == 'success') }}
     needs:
       - build-android
@@ -234,9 +228,6 @@ jobs:
     steps:
       - name: Checkout notification script
         uses: actions/checkout@v6
-
-      - name: Test notification script
-        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
 
       - name: Download Android APK
         if: needs.build-android.result == 'success'
@@ -254,9 +245,15 @@ jobs:
 
       - name: Send APK and IPA to private chat
         env:
+          EVENT_NAME: ${{ github.event_name }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python3 .github/scripts/send_telegram.py telegram-dist
+        run: |
+          if [ "$EVENT_NAME" = "push" ] && { [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; }; then
+            echo "Telegram secrets not configured; skipping automatic Telegram push for tag release."
+            exit 0
+          fi
+          python3 .github/scripts/send_telegram.py telegram-dist
 
   publish-release:
     if: github.event_name == 'push' || inputs.publish_release

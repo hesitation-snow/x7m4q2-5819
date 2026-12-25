@@ -43,9 +43,21 @@ class TelegramDeliveryTests(unittest.TestCase):
                 self.assertIn(b'filename="test.ipa"', body)
                 self.assertIn(b"iOS IPA", body)
                 self.assertIn(b"v1-test", body)
+                self.assertIn("体积：14 B".encode("utf-8"), body)
                 self.assertIn(b"\r\n\r\n123\r\n", body)
                 self.assertNotIn(b"test-token", body)
                 self.assertIn("multipart/form-data", content_type)
+
+    def test_arm64_apk_caption_marks_architecture_and_size(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "yomiru-android-arm64-v1.6.0.apk"
+            path.write_bytes(b"x" * 2048)
+            with patch.object(sender, "api_call") as api:
+                sender.send_file("test-token", "123", path, {"RELEASE_TAG": "v1.6.0"})
+                _, method, body, _ = api.call_args.args
+                self.assertEqual(method, "sendDocument")
+                self.assertIn(b"Android APK (ARM64)", body)
+                self.assertIn("体积：2.0 KB".encode("utf-8"), body)
 
     def test_oversized_or_empty_files_are_not_uploaded(self):
         with tempfile.TemporaryDirectory() as directory:
